@@ -293,30 +293,6 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
    * ============================================================
    */
 
-  // Clap only: elbows retain their outside bend while wrist goals
-  // travel either side of the sternum. Hand pivots face upward in profile.
-  const CLAP_UPPER=.68, CLAP_FORE=.74;
-  function scaleClapBone(p,q,s){
-    const r = Math.atan2(q.y-p.y,q.x-p.x)/DEG;
-    return multiply(pivot(p,r,s,1),pivot(p,-r));
-  }
-  function solveClapArm(side, goalX, goalY, fingerDeg, depth=1) {
-    const shoulder = JOINT['shoulder' + side], elbow = JOINT['elbow' + side];
-    const wrist = JOINT['wrist' + side], finger = JOINT['finger' + side];
-    const outward = side === 'R' ? 1 : -1;
-    const a = Math.hypot(elbow.x - shoulder.x, elbow.y - shoulder.y)*lerp(1,CLAP_UPPER,depth);
-    const b = Math.hypot(wrist.x - elbow.x, wrist.y - elbow.y)*lerp(1,CLAP_FORE,depth);
-    const dx = goalX - shoulder.x, dy = goalY - shoulder.y;
-    const reach = clamp(Math.hypot(dx, dy), Math.abs(a-b) + .01, a+b - .01);
-    const upper = Math.atan2(dy,dx) + outward * Math.acos(clamp((a*a + reach*reach - b*b) / (2*a*reach),-1,1));
-    const fore = Math.atan2(dy-a*sin(upper),dx-a*cos(upper));
-    const delta = (v,r) => ((v-r)/DEG+540)%360-180;
-    const shoulderOffset = delta(upper, Math.atan2(elbow.y-shoulder.y,elbow.x-shoulder.x));
-    const foreOffset = delta(fore, Math.atan2(wrist.y-elbow.y,wrist.x-elbow.x));
-    const handOffset = delta(fingerDeg*DEG,Math.atan2(finger.y-wrist.y,finger.x-wrist.x));
-    return {shoulder:shoulderOffset, elbow:delta(foreOffset*DEG,shoulderOffset*DEG), wrist:delta(handOffset*DEG,foreOffset*DEG)};
-  }
-
   function createPose(t, state) {
     const jt = state.type === 'jump' ? state.time : -1;
     const wt = state.type === 'wave' ? state.time : -1;
@@ -397,7 +373,7 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
     const mt = state.time, ty = state.type;
     const env = (a,b,c,d) => envelope(mt,a,b,c,d);
     const M = {rootY:0, headPitch:0, headX:0, headY:0, mouthOpen:0, browY:0,
-      legSwingR:0, legSwingL:0, danceBack:0, danceLiftLeg:'', walkWeight:0, walkLiftR:0, walkLiftL:0, armFront:0, clapArms:0, handPose:'', handPoseAmt:0,
+      legSwingR:0, legSwingL:0, armFront:0, handPose:'', handPoseAmt:0,
       torsoAdd:0, waistAdd:0, headAdd:0, shoulderRAdd:0, elbowRAdd:0,
       shoulderLAdd:0, elbowLAdd:0, wristRAdd:0, wristLAdd:0, skirtAdd:0,
       eyeMul:1, bowAdd:0, rootXAdd:0};
@@ -427,40 +403,23 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
       const crouch = env(0,0.16,0.16,0.30), airU = clamp((mt-0.30)/0.55);
       const air = (mt>=0.30 && mt<=0.85) ? 4*airU*(1-airU) : 0;
       const g = env(0.18,0.42,1.35,1.85);
-      M.rootY = 8*crouch - 20*air + 6*env(0.85,1.0,1.0,1.3);
-      const arcBend = 42 * sin(Math.PI*g);
-      M.shoulderRAdd = 93*g; M.elbowRAdd = 30*g + arcBend;
-      M.shoulderLAdd = -93*g; M.elbowLAdd = -30*g - arcBend;
+      M.rootY = 8*crouch - 34*air + 6*env(0.85,1.0,1.0,1.3);
+      M.shoulderRAdd = 104*g; M.elbowRAdd = 30*g; M.shoulderLAdd = -104*g; M.elbowLAdd = -30*g;
       M.headPitch = -7*g; M.browY = -5*g; M.mouthOpen = 1.0*g; M.skirtAdd = 5*air;
     } else if (ty === 'clap') {
-      // Raise and lower on a separate envelope so every beat has a clear
-      // open pose and an unoccluded chest-level contact pose.
-      const g = env(0.035,0.49,1.99,2.35), ph = (mt-0.63) * TAU / 0.46;
-      const beat = env(0.48,0.58,1.71,1.89);
-      const meet = beat * smooth(clamp((cos(ph) + 0.66) / 1.43));
-      const spread = lerp(62,15,meet);
-      for(const side of ['R','L']){
-        const rest=JOINT['wrist'+side], sign=side==='R'?-1:1;
-        const X=432+sign*spread,Y=(side==='R'?368:365)-8*meet;
-        const fingers=side==='R'?-74-23*meet:-106+23*meet;
-        const end=solveClapArm(side,X,Y,fingers);
-        const start=solveClapArm(side,lerp(rest.x,X,g)+sign*17*sin(Math.PI*g),lerp(rest.y,Y,g),fingers,g);
-        // The rest forearm leans slightly outward; ease in the
-        // outside IK branch before either hand enters the torso.
-        const entry=range(0,.19,g);
-        M['shoulder'+side+'Add']=start.shoulder*entry;
-        M['elbow'+side+'Add']=start.elbow*entry;
-        M['wrist'+side+'Add']=end.wrist*g;
-      }
-      M.armFront = g; M.clapArms = g; M.headAdd = 1.1*sin(ph/2)*g; M.rootY = -1.1*Math.abs(sin(ph/2))*g;
-      M.eyeMul = 1 - 0.2*g; M.mouthOpen = 0.16*g;
+      const g = env(0.05,0.5,1.9,2.35), ph = mt * TAU / 0.46;
+      const meet = 0.5 + 0.5*sin(ph);
+      M.shoulderRAdd = 42*g; M.elbowRAdd = -(118 + 22*meet)*g;
+      M.shoulderLAdd = -42*g; M.elbowLAdd = (118 + 22*meet)*g;
+      M.armFront = g; M.headAdd = 2.5*sin(ph/2)*g; M.rootY = -2.5*Math.abs(sin(ph/2))*g;
+      M.eyeMul = 1 - 0.55*g; M.mouthOpen = 0.5*g;
     } else if (ty === 'guts') {
       const g = env(0.05,0.45,1.55,1.95);
       const pump = g * (1 + 0.10*sin(mt*TAU/0.5)*env(0.45,0.7,1.3,1.55));
       M.shoulderRAdd = 52*pump; M.elbowRAdd = 118*pump;
       M.shoulderLAdd = -14*g; M.elbowLAdd = 30*g;
       M.torsoAdd = 2.5*g; M.headAdd = -3*g; M.rootY = -4*g; M.mouthOpen = 0.7*g; M.browY = 2*g;
-      M.handPose = 'guts_fist'; M.handPoseAmt = env(.17,.43,1.62,1.90);
+      M.handPose = ''; M.handPoseAmt = 0; // 握りこぶし素材なし
     } else if (ty === 'peace') {
       const g = env(0.05,0.55,1.9,2.35);
       M.shoulderLAdd = -34*g; M.elbowLAdd = -132*g; M.wristLAdd = 10*g;
@@ -482,24 +441,10 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
       M.shoulderRAdd = (36+30*sin(ph))*g; M.elbowRAdd = (30+24*sin(ph+1))*g;
       M.shoulderLAdd = (-36+30*sin(ph))*g; M.elbowLAdd = (-30+24*sin(ph+1))*g;
       M.legSwingR = 9*sin(ph)*g; M.legSwingL = -9*sin(ph)*g;
-      const cycle=mt/.8, within=cycle-Math.floor(cycle);
-      M.danceLiftLeg=Math.floor(cycle)%2?'leg_l':'leg_r';
-      // These crossings occur twice in the inward half. Lift before the first
-      // crossing and keep the airborne foot separated until after the second.
-      M.danceBack=envelope(within,.41,.548,.96,.999)*smooth(clamp(g/.32));
       M.eyeMul = 1 - 0.5*g; M.mouthOpen = 0.45*g;
     } else if (ty === 'walk') {
       const g = env(0,0.4,2.8,3.2), ph = mt * TAU / 0.72;
-      // One planted foot remains on the ground while the other swings.
-      // Each swing is separated by a brief double-support phase.
-      const cycle = mt / 0.72, swing = phase => {
-        const u = phase - Math.floor(phase);
-        return envelope(u, 0.03, 0.21, 0.25, 0.47);
-      };
-      M.walkWeight = g;
-      M.walkLiftR = swing(cycle) * g;
-      M.walkLiftL = swing(cycle + 0.5) * g;
-      M.armFront = g;
+      M.legSwingR = 7.5*sin(ph)*g; M.legSwingL = -7.5*sin(ph)*g; M.armFront = g;
       M.shoulderRAdd = -11*sin(ph)*g; M.shoulderLAdd = 11*sin(ph)*g;
       M.elbowRAdd = -8*g; M.elbowLAdd = 8*g;
       M.rootY = -4.5*Math.abs(cos(ph))*g; M.torsoAdd = 2.2*sin(ph)*g;
@@ -530,9 +475,7 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
       headPitch: M.headPitch, headX: M.headX, headY: M.headY,
       mouthOpen: M.mouthOpen, browY: M.browY,
       legSwingR: M.legSwingR, legSwingL: M.legSwingL,
-      danceBack:M.danceBack, danceLiftLeg:M.danceLiftLeg,
-      walkWeight: M.walkWeight, walkLiftR: M.walkLiftR, walkLiftL: M.walkLiftL,
-      armFront: M.armFront, clapArms:M.clapArms, handPose: M.handPose, handPoseAmt: M.handPoseAmt,
+      armFront: M.armFront, handPose: M.handPose, handPoseAmt: M.handPoseAmt,
 
       torso:
         0.23 * slow -
@@ -805,21 +748,6 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
       rig['upperarm' + side] = upper;
       rig['forearm' + side] = fore;
       rig['hand' + side] = hand;
-      // This foreshortening is isolated to the chest-level clap. Each
-      // bone compresses along its own axis, keeping the normal sleeve width.
-      if(p.clapArms>.001){
-        const wrist=JOINT['wrist'+side], foreAngle=p.waist+p.torso+p['shoulder'+side]+p['elbow'+side];
-        const upperScale=lerp(1,CLAP_UPPER,p.clapArms),foreScale=lerp(1,CLAP_FORE,p.clapArms);
-        const u=multiply(upper,scaleClapBone(shoulder,elbow,upperScale));
-        const E=transformPoint(u,elbow);
-        const f=multiply(translation(E.x-elbow.x,E.y-elbow.y),
-          multiply(pivot(elbow,foreAngle),scaleClapBone(elbow,wrist,foreScale)));
-        const WP=transformPoint(f,wrist);
-        rig['upperarm'+side]=u;
-        rig['forearm'+side]=f;
-        rig['hand'+side]=multiply(translation(WP.x-wrist.x,WP.y-wrist.y),
-          pivot(wrist,foreAngle+(p['wrist'+side]??0)));
-      }
     }
 
     rig.legL = child(
@@ -987,7 +915,7 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
   function getDrawOrder(pose) {
     const order = ['back_hair'];
 
-    if ((pose.danceBack>.001 && pose.danceLiftLeg==='leg_r') || pose.kickLift > 0.01) {
+    if (pose.kickLift > 0.01) {
       order.push('leg_l', 'leg_r');
     } else {
       order.push('leg_r', 'leg_l');
@@ -1062,49 +990,6 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
     c.restore();
   }
 
-  // Keep the cropped shoe rigid. Bend/foreshorten only the leg above the boot,
-  // mapping the source textures with adjoining horizontal bands and a locked
-  // stance endpoint. The hip stays attached to the moving waist under the skirt.
-  function drawWalkLeg(c, name, pose, rig) {
-    const image = images[name];
-    const side = name === 'leg_r' ? 'R' : 'L';
-    const joint = JOINT['hip' + side], hip = transformPoint(rig.waist, joint);
-    const lift = pose['walkLift' + side], w = pose.walkWeight;
-    const first = image.y, end = image.y + image.img.height, cuff = 998;
-    // Boot rests at the original ground height. It rises as a whole on swing.
-    const dxFoot = (side === 'R' ? 1 : -1) * 9 * lift, dyFoot = -42 * lift;
-    const hipDx = hip.x - joint.x, hipDy = hip.y - joint.y;
-    const legMap = y => {
-      const u = clamp((y - joint.y) / (cuff - joint.y));
-      const blend = smooth(u), knee = 4*u*(1-u) * lift;
-      return [
-        lerp(hipDx, dxFoot, blend) + (side === 'R' ? -1 : 1) * 11 * knee,
-        lerp(hipDy, dyFoot, u) - 11 * knee
-      ];
-    };
-    const nodes = [first, Math.max(first, joint.y)];
-    for (let y = joint.y + 16; y < cuff; y += 16) nodes.push(y);
-    nodes.push(cuff, end);
-    for (let i = 1; i < nodes.length; i++) {
-      const a = nodes[i-1], b = nodes[i];
-      if (a >= b) continue;
-      const A = legMap(a), B = legMap(b);
-      // Match the idle stance at activation boundaries, where the legacy waist
-      // tilt still contributes its very small rest transform.
-      for (const [y, D] of [[a,A],[b,B]]) {
-        const old = transformPoint(rig.waist,{x:joint.x,y});
-        D[0] = lerp(old.x - joint.x, D[0], w);
-        D[1] = lerp(old.y - y, D[1], w);
-      }
-      const dx = (B[0] - A[0]) / (b - a), dy = (B[1] - A[1]) / (b - a);
-      c.save();
-      c.setTransform(1, 0, dx, 1+dy, A[0]-a*dx, A[1]-a*dy);
-      c.drawImage(image.img, 0, a-first, image.img.width, b-a,
-        image.x, a, image.img.width, b-a);
-      c.restore();
-    }
-  }
-
   const armLayers={upperarm_r:true,upperarm_l:true,forearm_r:true,forearm_l:true};
   let lastRig=null,lastPose=null,lastMatrices=null;
   // ピース/ハートの指は手ラスタに手続き描画で重ねる (指リグではない)
@@ -1148,148 +1033,6 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
     }
     c.restore();
   }
-  // One continuously deforming hand contour, drawn in the native wrist's frame.
-  // The original raster and this contour are mutually exclusive, so no ghost fingers.
-  function drawGutsFist(c, matrix, q) {
-    const wrist=JOINT.wristR, finger=JOINT.fingerR;
-    const len=Math.hypot(finger.x-wrist.x,finger.y-wrist.y);
-    const dy=(finger.y-wrist.y)/len,dx=(finger.x-wrist.x)/len;
-    // Bezier paths in hand-local coordinates: y follows the finger axis, (0,0) is the wrist.
-    const A=[
-      [-11,-13],[ -10,-6,-10,2,-12,11],[-12,21,-20,31,-21,42],
-      [-22,53,-24,62,-23,70],[-22,76,-22,84,-20,86],
-      [-16,87,-13,71,-10,61],[-6,72,-3,84,1,88],
-      [7,88,10,77,6,71],[5,66,1,60,-2,56],
-      [2,58,8,64,13,66],[20,64,15,57,11,52],
-      [8,48,8,42,10,36],[14,24,17,15,12,6],
-      [11,0,11,-6,10,-13]
-    ],B=[
-      [-11,-13],[-10,-7,-11,2,-13,9],[-14,15,-19,18,-21,25],
-      [-24,31,-24,38,-21,42],[-19,45,-16,46,-13,45],
-      [-11,48,-6,49,-3,46],[-1,50,5,50,8,47],
-      [12,49,17,46,18,43],[22,43,24,39,23,34],
-      [23,31,23,29,21,26],[17,22,13,20,10,18],
-      [8,15,10,11,11,9],[12,4,11,-3,10,-6],
-      [10,-8,10,-11,10,-13]
-    ];
-    c.save();c.setTransform(...matrix);
-    c.transform(dy,-dx,dx,dy,wrist.x,wrist.y);
-    c.lineCap='round';c.lineJoin='round';c.beginPath();
-    for(let i=0;i<A.length;i++){
-      const p=A[i].map((u,j)=>lerp(u,B[i][j],q));
-      if(i===0)c.moveTo(...p);else c.bezierCurveTo(...p);
-    }
-    c.closePath();
-    const skin=c.createLinearGradient(-20,7,20,40);
-    skin.addColorStop(0,'#f9eadf');skin.addColorStop(.41,'#fae8dc');
-    skin.addColorStop(.67,'#efc6b9');skin.addColorStop(1,'#ba7d77');
-    c.fillStyle=skin;c.fill();c.lineWidth=1.65;c.strokeStyle='#765354';c.stroke();
-    c.save();c.clip();
-    const hue=c.createRadialGradient(-7,20,0,-7,27,27);
-    hue.addColorStop(0,'#fff5e8b3');hue.addColorStop(1,'#fff5e800');
-    c.fillStyle=hue;c.fillRect(-30,-13,60,105);
-    c.strokeStyle='#915e5e';c.lineWidth=1.45;c.beginPath();
-    c.moveTo(lerp(-1,15,q),lerp(31,24,q));
-    c.bezierCurveTo(lerp(3,6,q),lerp(41,23,q),lerp(-9,2,q),lerp(46,24,q),lerp(-12,-2,q),lerp(57,31,q));
-    c.bezierCurveTo(lerp(-11,-6,q),lerp(69,36,q),lerp(-8,-4,q),lerp(80,38,q),lerp(-5,1,q),lerp(87,37,q));
-    c.stroke();
-    c.globalAlpha=q*q;c.strokeStyle='#885152';c.lineWidth=1.3;
-    for(const [x,y,ex,ey] of [[-13,44,-12,40],[-3,46,-1,41],[8,46,10,41],[18,42,19,38]]){
-      c.beginPath();c.moveTo(x,y);c.quadraticCurveTo(x,ey,ex,ey);c.stroke();
-    }
-    c.globalAlpha=.65*q;c.strokeStyle='#fff2e7';c.lineWidth=1.4;c.beginPath();c.moveTo(9,25);c.quadraticCurveTo(1,25,-2,31);c.stroke();
-    c.restore();c.restore();
-  }
-  function finishClapElbow(c,pose,rig,side){
-    const blend=range(.49,.86,pose.clapArms);
-    if(!blend)return;
-    const p=transformPoint(rig['forearm'+side],JOINT['elbow'+side]);
-    const coatOn=coat.checked;
-    const line=coatOn?[82,71,84]:[144,94,91], reach=coatOn?28:20;
-    const left=Math.floor(p.x)-32,top=Math.floor(p.y)-32,S=65;
-    const img=c.getImageData(left,top,S,S),d=img.data;
-    for(let y=2;y<S-2;y++)for(let x=2;x<S-2;x++){
-      const i=4*(y*S+x),a=d[i+3];
-      if(a<150)continue;
-      const dx=x+left-p.x,dy=y+top-p.y,r=Math.hypot(dx,dy);
-      if(r<8||r>reach+3)continue;
-      const edge=255-Math.min(d[i-4+3],d[i+4+3],d[i-4*S+3],d[i+4*S+3]);
-      if(edge<115)continue;
-      // Continue the original line only in the outer light elbow join,
-      // without drawing an artificial ring around the pad.
-      const out=side==='R'?-dx:dx;
-      const g=.51*blend*range(2,16,out)*range(120,245,edge)*envelope(r,8,15,reach,reach+3);
-      for(let k=0;k<3;k++)d[i+k]=Math.round(lerp(d[i+k],line[k],g));
-    }
-    c.putImageData(img,left,top);
-  }
-  // Morph a single outline instead of laying two synthetic fingers over
-  // the open-hand sprite. The wrist edge remains in its original position.
-  const gestureRestL=[
-    [11,21],[22,18],[33,12],
-    [40,32],[53,48],[62,60],[64,74],[71,92],[75,107],
-    [70,109],[62,100],[59,91],[59,102],[56,113],[52,113],
-    [46,103],[48,92],[45,90],[39,99],[36,99],[36,93],[39,85],
-    [32,71],[23,60],[19,47],[17,36]
-  ];
-  const gesturePeaceL=[
-    [11,21],[22,18],[33,12],
-    [39,32],[49,47],[54,59],[57,70],[67,93],[72,109],
-    [67,113],[61,106],[55,90],[48,78],[47,96],[45,115],
-    [40,116],[37,110],[39,89],[39,81],[32,82],[30,76],[31,70],
-    [29,65],[23,59],[19,47],[17,36]
-  ];
-  function gestureContour(c, pts) {
-    const mid=(a,b)=>[(a[0]+b[0])/2,(a[1]+b[1])/2];
-    const n=pts.length;
-    c.beginPath(); c.moveTo(...mid(pts[n-1],pts[0]));
-    for(let j=0;j<n;j++)c.quadraticCurveTo(...pts[j],...mid(pts[j],pts[(j+1)%n]));
-    c.closePath();
-  }
-  function drawPeaceHand(c,name,matrix,pose) {
-    const amount=pose.handPoseAmt;
-    if(name!=='hand_l'||pose.handPose!=='peace'||amount<.008)return false;
-    const im=images[name];
-    const transform=p=>p.map((value,i)=>value+(i===0?im.x:im.y));
-    const contour=gestureRestL.map((p,i)=>transform(p.map((v,k)=>lerp(v,gesturePeaceL[i][k],amount))));
-    const crease=[[35,72],[42,76],[49,72]].map(transform);
-    c.save(); c.setTransform(...matrix);
-    gestureContour(c,contour);
-    const x=contour[0],y=contour[2],f=c.createLinearGradient(x[0],x[1],y[0],y[1]);
-    for(const [w,col] of [[0,'#d5a19a'],[.24,'#fae0ca'],[.65,'#ffe8d5'],[1,'#e3aa9d']])f.addColorStop(w,col);
-    c.fillStyle=f;c.fill();c.strokeStyle='#754d53';c.lineWidth=1.35;c.stroke();
-    c.beginPath();c.moveTo(...crease[0]);c.quadraticCurveTo(...crease[1],...crease[2]);
-    c.strokeStyle='#a36a69';c.lineWidth=1.5;c.stroke();c.restore();
-    return true;
-  }
-  // Dance cross-step only. Preserve the authored shoe matrix; add a continuous
-  // screen-space lifted-foot offset below a fixed hip without shearing the shoe.
-  function drawDanceLiftLeg(c, name, pose, matrix) {
-    const image=images[name];
-    const back=pose.danceBack, side=name==='leg_r'?'R':'L';
-    const hip=JOINT['hip'+side], boot=998;
-    const first=image.y, end=image.y+image.img.height;
-    const offset=y=>{
-      const u=clamp((y-hip.y)/(boot-hip.y));
-      const knee=4*u*(1-u);
-      return [(side==='R'?-1:1)*8*back*knee, -back*(94*u+8*knee)];
-    };
-    const nodes=[first];
-    for(let y=hip.y;y<boot;y+=14)if(y>first)nodes.push(y);
-    nodes.push(boot,end);
-    for(let i=1;i<nodes.length;i++){
-      const a=nodes[i-1], b=nodes[i];
-      if(b<=a)continue;
-      const A=offset(a), B=offset(b);
-      const dx=(B[0]-A[0])/(b-a),dy=(B[1]-A[1])/(b-a);
-      c.save();
-      c.setTransform(matrix[0],matrix[1],matrix[2]+dx,matrix[3]+dy,
-         matrix[4]+A[0]-a*dx,matrix[5]+A[1]-a*dy);
-      c.drawImage(image.img,0,a-first,image.img.width,b-a,
-        image.x,a,image.img.width,b-a);
-      c.restore();
-    }
-  }
   function renderFront(pose) {
     
 
@@ -1305,14 +1048,6 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
     lastRig = rig; lastPose = pose; lastMatrices = matrices;
 
     for (const name of order) {
-      if(pose.danceBack>.001 && name===pose.danceLiftLeg){
-        drawDanceLiftLeg(c,name,pose,matrices[name]);
-        continue;
-      }
-      if (pose.walkWeight > 0.001 && (name === 'leg_l' || name === 'leg_r')) {
-        drawWalkLeg(c, name, pose, rig);
-        continue;
-      }
       const pair=armLayers[name];
       if(pair){
         const side=name.at(-1),prefix=coat.checked?'joint_':'joint_bare_';
@@ -1349,13 +1084,10 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
           [0, 0, W, 802]
         );
       } else {
-        if(name==='hand_r' && pose.handPose==='guts_fist' && pose.handPoseAmt>.03)
-          drawGutsFist(c,matrices[name],pose.handPoseAmt);
-        else if(!drawPeaceHand(c,name,matrices[name],pose))drawPart(c, name, matrices[name]);
+        drawPart(c, name, matrices[name]);
       }
     }
-    if(pose.clapArms){finishClapElbow(c,pose,rig,'R');finishClapElbow(c,pose,rig,'L');}
-    if(pose.handPose!=='peace')drawHandPose(c, pose, rig);
+    drawHandPose(c, pose, rig);
 }
   function skeleton(view) {
     function point(part, label) {
@@ -2009,7 +1741,7 @@ function wrap43(model,phase){
  // Read the undeformed rim on both sides of the current row.
  const original=slot===1?data.slice(275*W*4,477*W*4):null;
  for(let y=281;y<470;y++){
-   const open=(model.waveWrapWeight??1)*smooth(t)*envelope(y,281,316,slot?402:433,slot?426:470);
+   const open=smooth(t)*envelope(y,281,316,slot?402:433,slot?426:470);
    const offset=y*W*4;
    row.set(data.subarray(offset,offset+4*W));
    const index=x=>4*(mirror?863-x:x);
@@ -2150,17 +1882,6 @@ function raster(model,t){
      if(model.insideSleeve&&!sleeveMask[index])continue;
      if(model.coveredSide&&material!==im&&sleeveMask[index])continue;
      let coverage=model.opacity??1;
-     if(model.waveSkinTrim&&material===im){
-       const X=s+.5+im.x,Y=r+.5+im.y;
-       const trim=envelope(Y,342,353,392,401)*model.waveSkinTrim;
-       if(trim) {
-         // The bare upper-arm crop includes a narrow purple cup fringe
-         // that was hidden by the torso at rest. Its UV is not skin.
-         const edge=sectionAt([[342,515.7],[350,516.6],[356,517.2],[366,517.3],
-           [373,516.5],[380,514.5],[389,511.4],[395,512.7],[401,515]],Y)[1];
-         coverage*=lerp(1,range(edge-.45,edge+.65,X),trim);
-       }
-     }
      // Slivers at the front seam must not paint an opaque texel as
      // soon as their width crosses the first sample centre.
      if(material!==im&&(model.panels||model.backPanel||model.sleevePanel))
@@ -3246,38 +2967,10 @@ function bodyUpdate(seconds,value){
  b.laceLag=lerp(b.laceLag,goal,follow(dt,.72));
  b.breath=.5-.5*cos(TAU*b.clock/3.85);
 }
-// The old idle checkbox is the single opt-in for both front and angled idle.
-// It does not set any of the independent body or face preview checkboxes.
-function angledIdleView(){
- return Math.abs(+angle.value)>.001&&!externalWaist.active&&!inspecting();
-}
-function angledIdleRunning(){
- return !!idleMotion.checked&&action.type==='idle'&&angledIdleView();
-}
-function syncAngledIdleUI(){
- const st=panel.querySelector('.motionStatus');
- if(!st)return;
- const own=st.dataset.angledIdle==='true', running=angledIdleRunning();
- if(!running&&!own)return;
- const idle=panel.querySelector('.motions').children;
- const button=Array.from(idle).find(b=>b.dataset.motion==='idle');
- if(running){
-   st.dataset.angledIdle='true';
-   st.textContent='通常待機・呼吸 再生中';
-   if(button)button.setAttribute('aria-pressed','true');
- }else{
-   st.dataset.angledIdle='false';
-   if(action.type==='idle'){
-     st.textContent='';
-     if(button)button.setAttribute('aria-pressed','false');
-   }
- }
-}
-
 function bodyOutput(frame){
  const b=bodyAnimation;
- if(!(bodyPreviewOn()&&b.breathing)&&!angledIdleRunning())return frame;
- const lift=b.breath*3.1;
+ if(!bodyPreviewOn()||!b.breathing)return frame;
+ const lift=b.breathing?b.breath*3.1:0;
  if(lift===0)return frame;
  const rise=y=>1-range(243,505,y);
  const expand=y=>envelope(y,242,299,363,495);
@@ -3307,7 +3000,7 @@ function bodyOutput(frame){
 }
 let bodyWarpBuffer=null;
 function bodyDrawFrame(now){
- if(!(bodyPreviewOn()||angledIdleRunning())||!ready||action.type!=='idle')return false;
+ if(!bodyPreviewOn()||!ready||action.type!=='idle')return false;
  const b=bodyAnimation;
  if(b.renderedAt!=null&&now-b.renderedAt<1000/24)return true;
  b.renderedAt=now;
@@ -3375,179 +3068,8 @@ function bodyLayerWarp(name){
  };
 }
 
-// Issue #1: reviewed fixed yaw poses. This animation deforms existing sleeve
-// triangles; all other views and the original front wave retain their paths.
-function fixedWaveView(){
- return [22.5,-22.5,45,-45].some(a=>Math.abs(+angle.value-a)<.001)&&Math.abs(+turnGain.value-1)<.001&&
-   !externalWaist.active&&!inspecting();
-}
-function stopFixedWave(){
- action.type='idle';action.fixedWave=false;
- panel.querySelector('.motionStatus').textContent='';
- for(const b of panel.querySelectorAll('.motions button'))b.setAttribute('aria-pressed','false');
-}
-function deformFixedWave(active,t,seconds,view){
- const farLeft=view==='diag2';
- const shoulderProgress=envelope(seconds,.05,.65,2.16,2.76);
- const shoulderAngle=-62*shoulderProgress*DEG;
- const bareExtreme=!coat.checked&&view==='diag'&&t>.9;
- // The projected view needs less elbow flex: beyond ~105° the original
- // sleeve crop folds through itself and can separate at the wrist.
- const elbowAngle=(-(farLeft?76:86)*envelope(seconds,0,.59,2.22,2.85)+
-   (farLeft?10:12)*sin((seconds-.60)*TAU*1.75)*envelope(seconds,.60,.78,1.99,2.18))*DEG;
- if(Math.abs(shoulderAngle)+Math.abs(elbowAngle)<1e-8)return;
- const upper=active.find(m=>m.name==='upperarm_l'), lower=active.find(m=>m.name==='forearm_l');
- const S=project(upper,[534,281],upper.progress??t),E=project(lower,[542,429],lower.progress??t);
- const rot=(x,y,P,c,s)=>[P[0]+c*(x-P[0])-s*(y-P[1]),P[1]+s*(x-P[0])+c*(y-P[1])];
- const sc=cos(shoulderAngle),ss=sin(shoulderAngle),ec=cos(elbowAngle),es=sin(elbowAngle);
- const moved=new WeakSet();
- function bend(m,phase,f){
-   if(!m||moved.has(m)||!phase)return;
-   moved.add(m);
-   m.vertices=m.vertices.map(([x,y,u,v])=>{
-     const influence=f(x,y);
-     if(!influence)return [x,y,u,v];
-     let X=x+u*phase;
-     const Y=y+v*phase;
-     if(bareExtreme&&y>=291&&y<=520){
-       // The side pose hides the arm's inner width behind the torso at
-       // rest. Reveal it gradually from the existing skin UVs as it lifts.
-       const center=sectionAt([[291,536],[365,538],[429,542],[478,557],[520,574]],y)[1];
-       const C=project(m,[center,y],phase)[0];
-       const reveal=.82*range(.12,.82,shoulderProgress)*envelope(y,289,334,439,520);
-       X=lerp(X,C+.93*(x-center),reveal);
-     }
-     const [A,B]=rot(X,Y,E,ec,es);
-     const bend=range(396,459,y);
-     const [C,D]=rot(lerp(X,A,bend),lerp(Y,B,bend),S,sc,ss);
-     return [x,y,lerp(X,C,influence)/phase-x/phase,lerp(Y,D,influence)/phase-y/phase];
-   });
- }
- const seam=(x,y)=>range(253,305,y);
- bend(upper,upper.progress??t,seam);
- bend(lower,lower.progress??t,seam);
- if(lower.sleevePanel)lower.sleevePanel=sleeveSurface(lower,sideArt[view],t,lower.foreground);
- for(const hand of active.filter(m=>m.name==='hand_l'))bend(hand,hand.progress??t,()=>1);
- const arms=active.find(m=>m.name==='arms');
- bend(arms,arms.progress??t,(x,y)=>range(469,510,x));
- const shoulders=active.find(m=>m.name==='shoulders');
- for(const m of [...(arms.underlay??[]),...(shoulders.underlay??[])]){
-   if(m.source===images.motionUpperL){bend(m,m.phase??1,seam);m.waveWrapWeight=1-range(.005,.2,Math.abs(shoulderAngle)+Math.abs(elbowAngle));if(farLeft&&!coat.checked)m.waveSkinTrim=range(.10,.55,shoulderProgress);}
- }
-}
-
-// A fixed-angle nod projects a single turned face/head surface.  Apply the
-// lattice after the cheek/hair occlusion solve so all adjoining seams share
-// identical displaced coordinates rather than exposing an old edge.
-// Fixed nod registrations measured against the turned image.  The
-// crown / bob footprint and the shorter inner facial depth window have
-// distinct anchors; the neck fades into the unwarped collar separately.
-const fixedNodKeys=[
- {yaw:-45,   crown:[301,333,511,554], top:[32,64,218,273], face:[353,385,446,485], depth:[77,132,198,242], lift:3.9, roll:10.1, lateral:.91},
- {yaw:-22.5, crown:[304,337,516,557], top:[35,65,220,273], face:[359,397,454,495], depth:[79,135,199,243], lift:4.2, roll:10.5, lateral:.94},
- {yaw:22.5,  crown:[315,348,526,567], top:[39,66,221,273], face:[373,407,469,507], depth:[81,137,200,244], lift:4.25,roll:10.7, lateral:1},
- {yaw:45,    crown:[310,341,533,574], top:[34,68,223,276], face:[382,416,483,516], depth:[83,139,204,247], lift:3.95,roll:10.05,lateral:-1.12},
-];
-const fixedNodKey=(value)=>fixedNodKeys.find(k=>Math.abs(value-k.yaw)<.001);
-function fixedNodView(){
- return !!fixedNodKey(+angle.value)&&Math.abs(+turnGain.value-1)<.001&&
-   !externalWaist.active&&!inspecting();
-}
-function finishFixedNod(){
- action.type='idle';action.fixedNod=false;action.nodPitch=0;
- panel.querySelector('.motionStatus').textContent='';
- for(const b of panel.querySelectorAll('.motions button'))b.setAttribute('aria-pressed','false');
-}
-function fixedNodPitch(){
- return action.type==='nod'&&action.fixedNod&&fixedNodView()?(action.nodPitch||0):0;
-}
-let nodWarpBuffer=null;
-function projectFixedNod(source,dip,k){
- if(!k||dip<=.00001)return source;
- // Each column anchors to the stationary collar. Projection curves
- // roll the nose/eyes farther forward than the crown and chin.
- const dst=(nodWarpBuffer??=new ImageData(W,H));
- const out=dst.data,src=source.data;
- out.set(src);
- const [lx,ix,jx,rx]=k.crown,[ly,iy,jy,ry]=k.top;
- const [fx,fi,fj,fr]=k.face,[dy,di,dj,dr]=k.depth;
- function field(x,y){
-   const footprint=envelope(x,lx,ix,jx,rx)*envelope(y,ly,iy,jy,ry);
-   const profile=envelope(y,dy,di,dj,dr);
-   const face=envelope(x,fx,fi,fj,fr);
-   // A narrow depth difference acts like a slightly pitched convex
-   // facial surface, not independent cutout pivots.
-   const z=profile*(.72+.32*face);
-   // Preserve +22.5's exact settled shape (lateral=1, original origin).
-   // At the other keyed yaws, shift the facial depth contour toward the
-   // turned centre rather than dragging the whole cap or hair margin.
-   const lateral=k.yaw===22.5?.4-1.05*z:.10+k.lateral*(z-.34);
-   return [footprint*lateral,footprint*(k.lift+k.roll*z)];
- }
- for(let y=ly;y<ry;y++)for(let x=lx;x<rx;x++){
-   let qx=x,qy=y;
-   for(let i=0;i<4;i++){
-      const [dx,dy]=field(qx,qy);qx=x-dip*dx;qy=y-dip*dy;
-   }
-   if(qx===x&&qy===y)continue;
-   const X=Math.floor(qx),Y=Math.floor(qy),f=qx-X,g=qy-Y;
-   const a=4*(Y*W+X),b=a+W*4,o=4*(y*W+x);
-   const v00=(1-f)*(1-g)*src[a+3],v10=f*(1-g)*src[a+7];
-   const v01=(1-f)*g*src[b+3],v11=f*g*src[b+7];
-   const sum=v00+v10+v01+v11;
-   out[o+3]=sum;
-   if(sum>0)for(let c=0;c<3;c++)out[o+c]=(v00*src[a+c]+v10*src[a+c+4]+v01*src[b+c]+v11*src[b+c+4])/sum;
-   else out[o]=out[o+1]=out[o+2]=0;
- }
- return dst;
-}
-
-
-// Angle and motion share the already-resolved head surface. Rotate that
-// surface as one (hat, hair and features), taper the displacement into the
-// stationary collar, and retain the same UV/sample on both sides of a seam.
-function fixedTiltView(){
- return [22.5,-22.5,45,-45].some(a=>Math.abs(+angle.value-a)<.001)&&Math.abs(+turnGain.value-1)<.001&&
-   !externalWaist.active&&!inspecting();
-}
-function finishFixedTilt(){
- action.type='idle';action.fixedTilt=false;action.tiltAmount=0;
- panel.querySelector('.motionStatus').textContent='';
- for(const b of panel.querySelectorAll('.motions button'))b.setAttribute('aria-pressed','false');
-}
-function fixedTiltAmount(){
- return action.type==='tilt'&&action.fixedTilt&&fixedTiltView()?(action.tiltAmount||0):0;
-}
-let tiltWarpBuffer=null;
-function projectFixedTilt(source,amount,pivot){
- const out=(tiltWarpBuffer??=new ImageData(W,H)),dst=out.data,src=source.data;
- dst.set(src);
- const ax=pivot[0],ay=pivot[1],r=13*DEG*amount,c=cos(r),s=sin(r),tx=7*amount;
- for(let y=6;y<281;y++)for(let x=120;x<750;x++){
-   let qx=x,qy=y;
-   for(let q=0;q<8;q++){
-     const dx=clamp(qx-ax,-108,108),dy=qy-ay;
-     const mix=envelope(qx,128,300,567,738)*(1-range(224,280,qy));
-     qx=x-mix*((c-1)*dx-s*dy+tx);
-     qy=y-mix*(s*dx+(c-1)*dy);
-   }
-   if(qx===x&&qy===y)continue;
-   const X=Math.floor(qx),Y=Math.floor(qy),f=qx-X,g=qy-Y,o=4*(y*W+x);
-   if(X<0||Y<0||X>=W-1||Y>=H-1){dst[o]=dst[o+1]=dst[o+2]=dst[o+3]=0;continue;}
-   const a=4*(Y*W+X),b=a+W*4;
-   const p0=(1-f)*(1-g)*src[a+3],p1=f*(1-g)*src[a+7];
-   const p2=(1-f)*g*src[b+3],p3=f*g*src[b+7];
-   const alpha=p0+p1+p2+p3;
-   dst[o+3]=alpha;
-   if(alpha>0)for(let i=0;i<3;i++)dst[o+i]=(p0*src[a+i]+p1*src[a+4+i]+p2*src[b+i]+p3*src[b+4+i])/alpha;
-   else dst[o]=dst[o+1]=dst[o+2]=0;
- }
- return out;
-}
-
 function draw(){
  if(!ready)return;
- syncAngledIdleUI();
  turnGain.disabled=editor.open;
  const gain=editor.open?1:+turnGain.value,input=+angle.value;
  panel.querySelector('.gainText').textContent=gain.toFixed(2)+'倍';
@@ -3561,29 +3083,14 @@ function draw(){
  const active=value>0?sideCheek63(rightFace61(hair,raw,t).map(m=>smoothBangRoot62(m,t)),t):planCheek60(hair,view,t);
  frame.data.fill(0);
  frontArms(active,view,t,value);
- if(action.type==="wave"&&action.fixedWave&&fixedWaveView())deformFixedWave(active,t,action.waveSeconds??0,view);
- const pitch=fixedNodPitch(), eyeOpen=rfBlend.open;
- // Share the existing face auto-blink waveform, only when the user
- // has not already selected that face option. Never change RF controls.
- const idleBlink=angledIdleRunning()&&!rfAuto?rfAutoBlink(bodyAnimation.clock):0;
- const idleL=rfValues.blinkL,idleR=rfValues.blinkR;
- if(idleBlink){
-   rfValues.blinkL=Math.max(idleL,idleBlink);rfValues.blinkR=Math.max(idleR,idleBlink);rfStamp++;
- }
- if(pitch){rfBlend.open*=1-.22*pitch;rfStamp++;}
  let cheekBand64=null;
  for(const m of active){
    if(value>0&&t>.16&&m.name==='side_hair'&&m.visible)cheekBand64=captureCheek64();
    raster(rfRasterFace(value>=0?mouthOnly70(m):m),m.progress??t);
    if(cheekBand64&&m.name==='front_hair'&&m.visible)resolveCheekEdge64(t,cheekBand64);
  }
- if(pitch){rfBlend.open=eyeOpen;rfStamp++;}
- if(idleBlink){rfValues.blinkL=idleL;rfValues.blinkR=idleR;rfStamp++;}
  finishArms(t);
- const tilt=fixedTiltAmount();
- const neck=tilt?active.find(m=>m.name==='neck'):null;
- const projected=neck?projectFixedTilt(frame,tilt,project(neck,[432,247],neck.progress??t)):pitch?projectFixedNod(frame,pitch,fixedNodKey(input)):frame;
- ctx.putImageData(bodyOutput(projected),0,0);
+ ctx.putImageData(bodyOutput(frame),0,0);
  ctx.save();
  for(const m of active){
    const progress=m.progress??t;
@@ -3617,9 +3124,6 @@ function draw(){
 }
 let anchor=null,taps=0,timer;
 function setAngle(a){
- if(action.type==="tilt"&&action.fixedTilt)finishFixedTilt();
- if(action.type==="nod"&&action.fixedNod)finishFixedNod();
- if(action.type==="wave"&&action.fixedWave)stopFixedWave();
  drag=null;angle.value=clamp(a,-45,45);
  action.type='idle';clearTimeout(timer);taps=0;draw();
 }
@@ -3645,11 +3149,7 @@ canvas.addEventListener('pointerup',()=>{
 });
 angle.oninput=()=>setAngle(+angle.value);
 panel.querySelector('button').onclick=()=>setAngle(0);
-for(const el of [mode,regions,labels,bones])el.onchange=draw;
-idleMotion.onchange=()=>{
- if(idleMotion.checked&&angledIdleView()&&!bodyRunning())bodySet({reset:true,render:false});
- draw();
-};
+for(const el of [mode,regions,labels,bones,idleMotion])el.onchange=draw;
 for(const name of ['',...names.filter(n=>!['torso','jacket_front2','decollete','ribbon'].includes(n)),'shoulders','lapels','shirtcollar_ribbon','arms']){
  const btn=document.createElement('button');btn.type='button';btn.textContent=name||'全て';
  btn.style.setProperty('--dot','hsl('+names.indexOf(name)*137+' 85% 43%)');
@@ -3658,62 +3158,23 @@ for(const name of ['',...names.filter(n=>!['torso','jacket_front2','decollete','
 }
 let lastFrameT=0,settleUntil=0;
 function playMotion(type){
-  const fixedWave=type==='wave'&&fixedWaveView();
-  const fixedNod=type==='nod'&&fixedNodView();
-  const fixedTilt=type==='tilt'&&fixedTiltView();
-  const keepAngledIdle=type==='idle'&&angledIdleView();
-  if(+angle.value&&!fixedWave&&!fixedNod&&!fixedTilt&&!keepAngledIdle)setAngle(0);
-  if(keepAngledIdle&&!idleMotion.checked&&!bodyRunning())bodySet({reset:true,render:false});
+  if(+angle.value)setAngle(0);
   resetPhys();
   if(type==='idle')idleMotion.checked=true;
-  action={type,start:performance.now()/1000,fixedWave,fixedNod,fixedTilt};
+  action={type,start:performance.now()/1000};
   const st=panel.querySelector('.motionStatus');
   const label=(MOTIONS.find(m=>m[0]===type)||[])[1]||type;
   if(st)st.textContent=label+' 再生中';
-  if(st&&type!=='idle')st.dataset.angledIdle='false';
   for(const b of panel.querySelectorAll('.motions button'))
     b.setAttribute('aria-pressed',String(b.dataset.motion===type));
 }
 function animate(now){
  const t=now/1000, dt=clamp(t-(lastFrameT||t),0,0.05); lastFrameT=t;
  const rfChanged=rfTick(t,dt||1/60);
- if(action.type==='tilt'&&action.fixedTilt){
-   const elapsed=Math.max(0,t-action.start);
-   if(!fixedTiltView()||elapsed>=ACTION_DURATION.tilt)finishFixedTilt();
-   else{
-     const blend=smooth(clamp(Math.min(elapsed/.28,(ACTION_DURATION.tilt-elapsed)/.34,1)));
-     action.tiltAmount=envelope(elapsed,.1,.7,1.7,2.3)*blend;
-   }
-   if(bodyPreviewOn())bodyUpdate(t,+angle.value);
-   draw();requestAnimationFrame(animate);return;
- }
- if(action.type==='nod'&&action.fixedNod){
-   const elapsed=Math.max(0,t-action.start);
-   if(!fixedNodView()||elapsed>=ACTION_DURATION.nod)finishFixedNod();
-   else{
-     const n=envelope(elapsed,.1,.35,1.45,1.75)*(.5-.5*cos(elapsed*TAU/.62));
-     const blend=smooth(clamp(Math.min(elapsed/.28,(ACTION_DURATION.nod-elapsed)/.34,1)));
-     action.nodPitch=n*blend;
-   }
-   if(bodyPreviewOn())bodyUpdate(t,+angle.value);
-   draw();requestAnimationFrame(animate);return;
- }
- if(action.type==='wave'&&action.fixedWave&&!fixedWaveView())stopFixedWave();
- if(action.type==='wave'&&action.fixedWave){
-   const elapsed=Math.max(0,t-action.start);
-   if(elapsed>=ACTION_DURATION.wave)stopFixedWave();
-   else action.waveSeconds=elapsed;
-   if(bodyPreviewOn())bodyUpdate(t,+angle.value);
-   draw();
- }else if(bodyDrawFrame(now)){/* static rig with continuous mesh deformation */}
+ if(bodyDrawFrame(now)){/* static rig with continuous mesh deformation */}
  else if(action.type==='turn'&&!inspecting()){
    const time=t-action.start, dur=ACTION_DURATION.turn;
-   if(time>dur){
-     action.type='idle';angle.value=0;
-     const st=panel.querySelector('.motionStatus');if(st)st.textContent='';
-     for(const b of panel.querySelectorAll('.motions button'))b.setAttribute('aria-pressed','false');
-     draw();
-   }
+   if(time>dur){action.type='idle';angle.value=0;draw();}
    else{angle.value=(45*sin(TAU*time/dur)).toFixed(2);if(bodyPreviewOn())bodyUpdate(t,+angle.value);draw();}
  }else if(!externalWaist.active&&!+angle.value&&!inspecting()&&(idleMotion.checked||action.type!=="idle"||t<settleUntil)){
    const time=t-action.start;
@@ -3746,7 +3207,6 @@ function animate(now){
 // cos横圧縮の近似は使わない。ピッチは腰中心の縦圧縮、ロールは画面回転で受ける。
 const externalWaist={active:false,viewAngleDeg:0,pitchDeg:0,rollDeg:0,lastSent:0};
 function setWaist(input={}){
- if(action.type==="nod"&&action.fixedNod)finishFixedNod();
   externalWaist.active=input.active!==false;
   externalWaist.viewAngleDeg=clamp(+input.viewAngleDeg||0,-45,45);
   externalWaist.pitchDeg=clamp(+input.pitchDeg||0,-20,60);
