@@ -3174,7 +3174,12 @@ function animate(now){
  if(bodyDrawFrame(now)){/* static rig with continuous mesh deformation */}
  else if(action.type==='turn'&&!inspecting()){
    const time=t-action.start, dur=ACTION_DURATION.turn;
-   if(time>dur){action.type='idle';angle.value=0;draw();}
+   if(time>dur){
+     action.type='idle';angle.value=0;
+     const st=panel.querySelector('.motionStatus');if(st)st.textContent='';
+     for(const b of panel.querySelectorAll('.motions button'))b.setAttribute('aria-pressed','false');
+     draw();
+   }
    else{angle.value=(45*sin(TAU*time/dur)).toFixed(2);if(bodyPreviewOn())bodyUpdate(t,+angle.value);draw();}
  }else if(!externalWaist.active&&!+angle.value&&!inspecting()&&(idleMotion.checked||action.type!=="idle"||t<settleUntil)){
    const time=t-action.start;
