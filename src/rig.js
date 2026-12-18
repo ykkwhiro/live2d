@@ -419,7 +419,7 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
       M.shoulderRAdd = 52*pump; M.elbowRAdd = 118*pump;
       M.shoulderLAdd = -14*g; M.elbowLAdd = 30*g;
       M.torsoAdd = 2.5*g; M.headAdd = -3*g; M.rootY = -4*g; M.mouthOpen = 0.7*g; M.browY = 2*g;
-      M.handPose = ''; M.handPoseAmt = 0; // 握りこぶし素材なし
+      M.handPose = 'guts_fist'; M.handPoseAmt = env(.17,.43,1.62,1.90);
     } else if (ty === 'peace') {
       const g = env(0.05,0.55,1.9,2.35);
       M.shoulderLAdd = -34*g; M.elbowLAdd = -132*g; M.wristLAdd = 10*g;
@@ -1033,6 +1033,58 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
     }
     c.restore();
   }
+  // One continuously deforming hand contour, drawn in the native wrist's frame.
+  // The original raster and this contour are mutually exclusive, so no ghost fingers.
+  function drawGutsFist(c, matrix, q) {
+    const wrist=JOINT.wristR, finger=JOINT.fingerR;
+    const len=Math.hypot(finger.x-wrist.x,finger.y-wrist.y);
+    const dy=(finger.y-wrist.y)/len,dx=(finger.x-wrist.x)/len;
+    // Bezier paths in hand-local coordinates: y follows the finger axis, (0,0) is the wrist.
+    const A=[
+      [-11,-13],[ -10,-6,-10,2,-12,11],[-12,21,-20,31,-21,42],
+      [-22,53,-24,62,-23,70],[-22,76,-22,84,-20,86],
+      [-16,87,-13,71,-10,61],[-6,72,-3,84,1,88],
+      [7,88,10,77,6,71],[5,66,1,60,-2,56],
+      [2,58,8,64,13,66],[20,64,15,57,11,52],
+      [8,48,8,42,10,36],[14,24,17,15,12,6],
+      [11,0,11,-6,10,-13]
+    ],B=[
+      [-11,-13],[-10,-7,-11,2,-13,9],[-14,15,-19,18,-21,25],
+      [-24,31,-24,38,-21,42],[-19,45,-16,46,-13,45],
+      [-11,48,-6,49,-3,46],[-1,50,5,50,8,47],
+      [12,49,17,46,18,43],[22,43,24,39,23,34],
+      [23,31,23,29,21,26],[17,22,13,20,10,18],
+      [8,15,10,11,11,9],[12,4,11,-3,10,-6],
+      [10,-8,10,-11,10,-13]
+    ];
+    c.save();c.setTransform(...matrix);
+    c.transform(dy,-dx,dx,dy,wrist.x,wrist.y);
+    c.lineCap='round';c.lineJoin='round';c.beginPath();
+    for(let i=0;i<A.length;i++){
+      const p=A[i].map((u,j)=>lerp(u,B[i][j],q));
+      if(i===0)c.moveTo(...p);else c.bezierCurveTo(...p);
+    }
+    c.closePath();
+    const skin=c.createLinearGradient(-20,7,20,40);
+    skin.addColorStop(0,'#f9eadf');skin.addColorStop(.41,'#fae8dc');
+    skin.addColorStop(.67,'#efc6b9');skin.addColorStop(1,'#ba7d77');
+    c.fillStyle=skin;c.fill();c.lineWidth=1.65;c.strokeStyle='#765354';c.stroke();
+    c.save();c.clip();
+    const hue=c.createRadialGradient(-7,20,0,-7,27,27);
+    hue.addColorStop(0,'#fff5e8b3');hue.addColorStop(1,'#fff5e800');
+    c.fillStyle=hue;c.fillRect(-30,-13,60,105);
+    c.strokeStyle='#915e5e';c.lineWidth=1.45;c.beginPath();
+    c.moveTo(lerp(-1,15,q),lerp(31,24,q));
+    c.bezierCurveTo(lerp(3,6,q),lerp(41,23,q),lerp(-9,2,q),lerp(46,24,q),lerp(-12,-2,q),lerp(57,31,q));
+    c.bezierCurveTo(lerp(-11,-6,q),lerp(69,36,q),lerp(-8,-4,q),lerp(80,38,q),lerp(-5,1,q),lerp(87,37,q));
+    c.stroke();
+    c.globalAlpha=q*q;c.strokeStyle='#885152';c.lineWidth=1.3;
+    for(const [x,y,ex,ey] of [[-13,44,-12,40],[-3,46,-1,41],[8,46,10,41],[18,42,19,38]]){
+      c.beginPath();c.moveTo(x,y);c.quadraticCurveTo(x,ey,ex,ey);c.stroke();
+    }
+    c.globalAlpha=.65*q;c.strokeStyle='#fff2e7';c.lineWidth=1.4;c.beginPath();c.moveTo(9,25);c.quadraticCurveTo(1,25,-2,31);c.stroke();
+    c.restore();c.restore();
+  }
   function renderFront(pose) {
     
 
@@ -1084,7 +1136,9 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
           [0, 0, W, 802]
         );
       } else {
-        drawPart(c, name, matrices[name]);
+        if(name==='hand_r' && pose.handPose==='guts_fist' && pose.handPoseAmt>.03)
+          drawGutsFist(c,matrices[name],pose.handPoseAmt);
+        else drawPart(c, name, matrices[name]);
       }
     }
     drawHandPose(c, pose, rig);
