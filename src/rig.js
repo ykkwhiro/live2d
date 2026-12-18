@@ -3246,10 +3246,38 @@ function bodyUpdate(seconds,value){
  b.laceLag=lerp(b.laceLag,goal,follow(dt,.72));
  b.breath=.5-.5*cos(TAU*b.clock/3.85);
 }
+// The old idle checkbox is the single opt-in for both front and angled idle.
+// It does not set any of the independent body or face preview checkboxes.
+function angledIdleView(){
+ return Math.abs(+angle.value)>.001&&!externalWaist.active&&!inspecting();
+}
+function angledIdleRunning(){
+ return !!idleMotion.checked&&action.type==='idle'&&angledIdleView();
+}
+function syncAngledIdleUI(){
+ const st=panel.querySelector('.motionStatus');
+ if(!st)return;
+ const own=st.dataset.angledIdle==='true', running=angledIdleRunning();
+ if(!running&&!own)return;
+ const idle=panel.querySelector('.motions').children;
+ const button=Array.from(idle).find(b=>b.dataset.motion==='idle');
+ if(running){
+   st.dataset.angledIdle='true';
+   st.textContent='通常待機・呼吸 再生中';
+   if(button)button.setAttribute('aria-pressed','true');
+ }else{
+   st.dataset.angledIdle='false';
+   if(action.type==='idle'){
+     st.textContent='';
+     if(button)button.setAttribute('aria-pressed','false');
+   }
+ }
+}
+
 function bodyOutput(frame){
  const b=bodyAnimation;
- if(!bodyPreviewOn()||!b.breathing)return frame;
- const lift=b.breathing?b.breath*3.1:0;
+ if(!(bodyPreviewOn()&&b.breathing)&&!angledIdleRunning())return frame;
+ const lift=b.breath*3.1;
  if(lift===0)return frame;
  const rise=y=>1-range(243,505,y);
  const expand=y=>envelope(y,242,299,363,495);
@@ -3279,7 +3307,7 @@ function bodyOutput(frame){
 }
 let bodyWarpBuffer=null;
 function bodyDrawFrame(now){
- if(!bodyPreviewOn()||!ready||action.type!=='idle')return false;
+ if(!(bodyPreviewOn()||angledIdleRunning())||!ready||action.type!=='idle')return false;
  const b=bodyAnimation;
  if(b.renderedAt!=null&&now-b.renderedAt<1000/24)return true;
  b.renderedAt=now;
@@ -3461,6 +3489,7 @@ function projectFixedNod(source,dip){
 
 function draw(){
  if(!ready)return;
+ syncAngledIdleUI();
  turnGain.disabled=editor.open;
  const gain=editor.open?1:+turnGain.value,input=+angle.value;
  panel.querySelector('.gainText').textContent=gain.toFixed(2)+'倍';
@@ -3476,6 +3505,13 @@ function draw(){
  frontArms(active,view,t,value);
  if(action.type==="wave"&&action.fixedWave&&fixedWaveView())deformFixedWave(active,t,action.waveSeconds??0,view);
  const pitch=fixedNodPitch(), eyeOpen=rfBlend.open;
+ // Share the existing face auto-blink waveform, only when the user
+ // has not already selected that face option. Never change RF controls.
+ const idleBlink=angledIdleRunning()&&!rfAuto?rfAutoBlink(bodyAnimation.clock):0;
+ const idleL=rfValues.blinkL,idleR=rfValues.blinkR;
+ if(idleBlink){
+   rfValues.blinkL=Math.max(idleL,idleBlink);rfValues.blinkR=Math.max(idleR,idleBlink);rfStamp++;
+ }
  if(pitch){rfBlend.open*=1-.22*pitch;rfStamp++;}
  let cheekBand64=null;
  for(const m of active){
@@ -3484,6 +3520,7 @@ function draw(){
    if(cheekBand64&&m.name==='front_hair'&&m.visible)resolveCheekEdge64(t,cheekBand64);
  }
  if(pitch){rfBlend.open=eyeOpen;rfStamp++;}
+ if(idleBlink){rfValues.blinkL=idleL;rfValues.blinkR=idleR;rfStamp++;}
  finishArms(t);
  ctx.putImageData(bodyOutput(pitch?projectFixedNod(frame,pitch):frame),0,0);
  ctx.save();
@@ -3546,7 +3583,11 @@ canvas.addEventListener('pointerup',()=>{
 });
 angle.oninput=()=>setAngle(+angle.value);
 panel.querySelector('button').onclick=()=>setAngle(0);
-for(const el of [mode,regions,labels,bones,idleMotion])el.onchange=draw;
+for(const el of [mode,regions,labels,bones])el.onchange=draw;
+idleMotion.onchange=()=>{
+ if(idleMotion.checked&&angledIdleView()&&!bodyRunning())bodySet({reset:true,render:false});
+ draw();
+};
 for(const name of ['',...names.filter(n=>!['torso','jacket_front2','decollete','ribbon'].includes(n)),'shoulders','lapels','shirtcollar_ribbon','arms']){
  const btn=document.createElement('button');btn.type='button';btn.textContent=name||'全て';
  btn.style.setProperty('--dot','hsl('+names.indexOf(name)*137+' 85% 43%)');
@@ -3557,13 +3598,16 @@ let lastFrameT=0,settleUntil=0;
 function playMotion(type){
   const fixedWave=type==='wave'&&fixedWaveView();
   const fixedNod=type==='nod'&&fixedNodView();
-  if(+angle.value&&!fixedWave&&!fixedNod)setAngle(0);
+  const keepAngledIdle=type==='idle'&&angledIdleView();
+  if(+angle.value&&!fixedWave&&!fixedNod&&!keepAngledIdle)setAngle(0);
+  if(keepAngledIdle&&!idleMotion.checked&&!bodyRunning())bodySet({reset:true,render:false});
   resetPhys();
   if(type==='idle')idleMotion.checked=true;
   action={type,start:performance.now()/1000,fixedWave,fixedNod};
   const st=panel.querySelector('.motionStatus');
   const label=(MOTIONS.find(m=>m[0]===type)||[])[1]||type;
   if(st)st.textContent=label+' 再生中';
+  if(st&&type!=='idle')st.dataset.angledIdle='false';
   for(const b of panel.querySelectorAll('.motions button'))
     b.setAttribute('aria-pressed',String(b.dataset.motion===type));
 }
