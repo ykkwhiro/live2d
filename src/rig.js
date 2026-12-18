@@ -397,7 +397,7 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
     const mt = state.time, ty = state.type;
     const env = (a,b,c,d) => envelope(mt,a,b,c,d);
     const M = {rootY:0, headPitch:0, headX:0, headY:0, mouthOpen:0, browY:0,
-      legSwingR:0, legSwingL:0, walkWeight:0, walkLiftR:0, walkLiftL:0, armFront:0, clapArms:0, handPose:'', handPoseAmt:0,
+      legSwingR:0, legSwingL:0, danceBack:0, danceLiftLeg:'', walkWeight:0, walkLiftR:0, walkLiftL:0, armFront:0, clapArms:0, handPose:'', handPoseAmt:0,
       torsoAdd:0, waistAdd:0, headAdd:0, shoulderRAdd:0, elbowRAdd:0,
       shoulderLAdd:0, elbowLAdd:0, wristRAdd:0, wristLAdd:0, skirtAdd:0,
       eyeMul:1, bowAdd:0, rootXAdd:0};
@@ -482,6 +482,11 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
       M.shoulderRAdd = (36+30*sin(ph))*g; M.elbowRAdd = (30+24*sin(ph+1))*g;
       M.shoulderLAdd = (-36+30*sin(ph))*g; M.elbowLAdd = (-30+24*sin(ph+1))*g;
       M.legSwingR = 9*sin(ph)*g; M.legSwingL = -9*sin(ph)*g;
+      const cycle=mt/.8, within=cycle-Math.floor(cycle);
+      M.danceLiftLeg=Math.floor(cycle)%2?'leg_l':'leg_r';
+      // These crossings occur twice in the inward half. Lift before the first
+      // crossing and keep the airborne foot separated until after the second.
+      M.danceBack=envelope(within,.41,.548,.96,.999)*smooth(clamp(g/.32));
       M.eyeMul = 1 - 0.5*g; M.mouthOpen = 0.45*g;
     } else if (ty === 'walk') {
       const g = env(0,0.4,2.8,3.2), ph = mt * TAU / 0.72;
@@ -525,6 +530,7 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
       headPitch: M.headPitch, headX: M.headX, headY: M.headY,
       mouthOpen: M.mouthOpen, browY: M.browY,
       legSwingR: M.legSwingR, legSwingL: M.legSwingL,
+      danceBack:M.danceBack, danceLiftLeg:M.danceLiftLeg,
       walkWeight: M.walkWeight, walkLiftR: M.walkLiftR, walkLiftL: M.walkLiftL,
       armFront: M.armFront, clapArms:M.clapArms, handPose: M.handPose, handPoseAmt: M.handPoseAmt,
 
@@ -981,7 +987,7 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
   function getDrawOrder(pose) {
     const order = ['back_hair'];
 
-    if (pose.kickLift > 0.01) {
+    if ((pose.danceBack>.001 && pose.danceLiftLeg==='leg_r') || pose.kickLift > 0.01) {
       order.push('leg_l', 'leg_r');
     } else {
       order.push('leg_r', 'leg_l');
@@ -1256,6 +1262,34 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
     c.strokeStyle='#a36a69';c.lineWidth=1.5;c.stroke();c.restore();
     return true;
   }
+  // Dance cross-step only. Preserve the authored shoe matrix; add a continuous
+  // screen-space lifted-foot offset below a fixed hip without shearing the shoe.
+  function drawDanceLiftLeg(c, name, pose, matrix) {
+    const image=images[name];
+    const back=pose.danceBack, side=name==='leg_r'?'R':'L';
+    const hip=JOINT['hip'+side], boot=998;
+    const first=image.y, end=image.y+image.img.height;
+    const offset=y=>{
+      const u=clamp((y-hip.y)/(boot-hip.y));
+      const knee=4*u*(1-u);
+      return [(side==='R'?-1:1)*8*back*knee, -back*(94*u+8*knee)];
+    };
+    const nodes=[first];
+    for(let y=hip.y;y<boot;y+=14)if(y>first)nodes.push(y);
+    nodes.push(boot,end);
+    for(let i=1;i<nodes.length;i++){
+      const a=nodes[i-1], b=nodes[i];
+      if(b<=a)continue;
+      const A=offset(a), B=offset(b);
+      const dx=(B[0]-A[0])/(b-a),dy=(B[1]-A[1])/(b-a);
+      c.save();
+      c.setTransform(matrix[0],matrix[1],matrix[2]+dx,matrix[3]+dy,
+         matrix[4]+A[0]-a*dx,matrix[5]+A[1]-a*dy);
+      c.drawImage(image.img,0,a-first,image.img.width,b-a,
+        image.x,a,image.img.width,b-a);
+      c.restore();
+    }
+  }
   function renderFront(pose) {
     
 
@@ -1271,6 +1305,10 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
     lastRig = rig; lastPose = pose; lastMatrices = matrices;
 
     for (const name of order) {
+      if(pose.danceBack>.001 && name===pose.danceLiftLeg){
+        drawDanceLiftLeg(c,name,pose,matrices[name]);
+        continue;
+      }
       if (pose.walkWeight > 0.001 && (name === 'leg_l' || name === 'leg_r')) {
         drawWalkLeg(c, name, pose, rig);
         continue;
