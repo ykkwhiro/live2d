@@ -293,6 +293,30 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
    * ============================================================
    */
 
+  // Clap only: elbows retain their outside bend while wrist goals
+  // travel either side of the sternum. Hand pivots face upward in profile.
+  const CLAP_UPPER=.68, CLAP_FORE=.74;
+  function scaleClapBone(p,q,s){
+    const r = Math.atan2(q.y-p.y,q.x-p.x)/DEG;
+    return multiply(pivot(p,r,s,1),pivot(p,-r));
+  }
+  function solveClapArm(side, goalX, goalY, fingerDeg, depth=1) {
+    const shoulder = JOINT['shoulder' + side], elbow = JOINT['elbow' + side];
+    const wrist = JOINT['wrist' + side], finger = JOINT['finger' + side];
+    const outward = side === 'R' ? 1 : -1;
+    const a = Math.hypot(elbow.x - shoulder.x, elbow.y - shoulder.y)*lerp(1,CLAP_UPPER,depth);
+    const b = Math.hypot(wrist.x - elbow.x, wrist.y - elbow.y)*lerp(1,CLAP_FORE,depth);
+    const dx = goalX - shoulder.x, dy = goalY - shoulder.y;
+    const reach = clamp(Math.hypot(dx, dy), Math.abs(a-b) + .01, a+b - .01);
+    const upper = Math.atan2(dy,dx) + outward * Math.acos(clamp((a*a + reach*reach - b*b) / (2*a*reach),-1,1));
+    const fore = Math.atan2(dy-a*sin(upper),dx-a*cos(upper));
+    const delta = (v,r) => ((v-r)/DEG+540)%360-180;
+    const shoulderOffset = delta(upper, Math.atan2(elbow.y-shoulder.y,elbow.x-shoulder.x));
+    const foreOffset = delta(fore, Math.atan2(wrist.y-elbow.y,wrist.x-elbow.x));
+    const handOffset = delta(fingerDeg*DEG,Math.atan2(finger.y-wrist.y,finger.x-wrist.x));
+    return {shoulder:shoulderOffset, elbow:delta(foreOffset*DEG,shoulderOffset*DEG), wrist:delta(handOffset*DEG,foreOffset*DEG)};
+  }
+
   function createPose(t, state) {
     const jt = state.type === 'jump' ? state.time : -1;
     const wt = state.type === 'wave' ? state.time : -1;
@@ -373,7 +397,7 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
     const mt = state.time, ty = state.type;
     const env = (a,b,c,d) => envelope(mt,a,b,c,d);
     const M = {rootY:0, headPitch:0, headX:0, headY:0, mouthOpen:0, browY:0,
-      legSwingR:0, legSwingL:0, armFront:0, handPose:'', handPoseAmt:0,
+      legSwingR:0, legSwingL:0, armFront:0, clapArms:0, handPose:'', handPoseAmt:0,
       torsoAdd:0, waistAdd:0, headAdd:0, shoulderRAdd:0, elbowRAdd:0,
       shoulderLAdd:0, elbowLAdd:0, wristRAdd:0, wristLAdd:0, skirtAdd:0,
       eyeMul:1, bowAdd:0, rootXAdd:0};
@@ -407,12 +431,27 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
       M.shoulderRAdd = 104*g; M.elbowRAdd = 30*g; M.shoulderLAdd = -104*g; M.elbowLAdd = -30*g;
       M.headPitch = -7*g; M.browY = -5*g; M.mouthOpen = 1.0*g; M.skirtAdd = 5*air;
     } else if (ty === 'clap') {
-      const g = env(0.05,0.5,1.9,2.35), ph = mt * TAU / 0.46;
-      const meet = 0.5 + 0.5*sin(ph);
-      M.shoulderRAdd = 42*g; M.elbowRAdd = -(118 + 22*meet)*g;
-      M.shoulderLAdd = -42*g; M.elbowLAdd = (118 + 22*meet)*g;
-      M.armFront = g; M.headAdd = 2.5*sin(ph/2)*g; M.rootY = -2.5*Math.abs(sin(ph/2))*g;
-      M.eyeMul = 1 - 0.55*g; M.mouthOpen = 0.5*g;
+      // Raise and lower on a separate envelope so every beat has a clear
+      // open pose and an unoccluded chest-level contact pose.
+      const g = env(0.035,0.49,1.99,2.35), ph = (mt-0.63) * TAU / 0.46;
+      const beat = env(0.48,0.58,1.71,1.89);
+      const meet = beat * smooth(clamp((cos(ph) + 0.66) / 1.43));
+      const spread = lerp(62,15,meet);
+      for(const side of ['R','L']){
+        const rest=JOINT['wrist'+side], sign=side==='R'?-1:1;
+        const X=432+sign*spread,Y=(side==='R'?368:365)-8*meet;
+        const fingers=side==='R'?-74-23*meet:-106+23*meet;
+        const end=solveClapArm(side,X,Y,fingers);
+        const start=solveClapArm(side,lerp(rest.x,X,g)+sign*17*sin(Math.PI*g),lerp(rest.y,Y,g),fingers,g);
+        // The rest forearm leans slightly outward; ease in the
+        // outside IK branch before either hand enters the torso.
+        const entry=range(0,.19,g);
+        M['shoulder'+side+'Add']=start.shoulder*entry;
+        M['elbow'+side+'Add']=start.elbow*entry;
+        M['wrist'+side+'Add']=end.wrist*g;
+      }
+      M.armFront = g; M.clapArms = g; M.headAdd = 1.1*sin(ph/2)*g; M.rootY = -1.1*Math.abs(sin(ph/2))*g;
+      M.eyeMul = 1 - 0.2*g; M.mouthOpen = 0.16*g;
     } else if (ty === 'guts') {
       const g = env(0.05,0.45,1.55,1.95);
       const pump = g * (1 + 0.10*sin(mt*TAU/0.5)*env(0.45,0.7,1.3,1.55));
@@ -475,7 +514,7 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
       headPitch: M.headPitch, headX: M.headX, headY: M.headY,
       mouthOpen: M.mouthOpen, browY: M.browY,
       legSwingR: M.legSwingR, legSwingL: M.legSwingL,
-      armFront: M.armFront, handPose: M.handPose, handPoseAmt: M.handPoseAmt,
+      armFront: M.armFront, clapArms:M.clapArms, handPose: M.handPose, handPoseAmt: M.handPoseAmt,
 
       torso:
         0.23 * slow -
@@ -748,6 +787,21 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
       rig['upperarm' + side] = upper;
       rig['forearm' + side] = fore;
       rig['hand' + side] = hand;
+      // This foreshortening is isolated to the chest-level clap. Each
+      // bone compresses along its own axis, keeping the normal sleeve width.
+      if(p.clapArms>.001){
+        const wrist=JOINT['wrist'+side], foreAngle=p.waist+p.torso+p['shoulder'+side]+p['elbow'+side];
+        const upperScale=lerp(1,CLAP_UPPER,p.clapArms),foreScale=lerp(1,CLAP_FORE,p.clapArms);
+        const u=multiply(upper,scaleClapBone(shoulder,elbow,upperScale));
+        const E=transformPoint(u,elbow);
+        const f=multiply(translation(E.x-elbow.x,E.y-elbow.y),
+          multiply(pivot(elbow,foreAngle),scaleClapBone(elbow,wrist,foreScale)));
+        const WP=transformPoint(f,wrist);
+        rig['upperarm'+side]=u;
+        rig['forearm'+side]=f;
+        rig['hand'+side]=multiply(translation(WP.x-wrist.x,WP.y-wrist.y),
+          pivot(wrist,foreAngle+(p['wrist'+side]??0)));
+      }
     }
 
     rig.legL = child(
@@ -1033,6 +1087,29 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
     }
     c.restore();
   }
+  function finishClapElbow(c,pose,rig,side){
+    const blend=range(.49,.86,pose.clapArms);
+    if(!blend)return;
+    const p=transformPoint(rig['forearm'+side],JOINT['elbow'+side]);
+    const coatOn=coat.checked;
+    const line=coatOn?[82,71,84]:[144,94,91], reach=coatOn?28:20;
+    const left=Math.floor(p.x)-32,top=Math.floor(p.y)-32,S=65;
+    const img=c.getImageData(left,top,S,S),d=img.data;
+    for(let y=2;y<S-2;y++)for(let x=2;x<S-2;x++){
+      const i=4*(y*S+x),a=d[i+3];
+      if(a<150)continue;
+      const dx=x+left-p.x,dy=y+top-p.y,r=Math.hypot(dx,dy);
+      if(r<8||r>reach+3)continue;
+      const edge=255-Math.min(d[i-4+3],d[i+4+3],d[i-4*S+3],d[i+4*S+3]);
+      if(edge<115)continue;
+      // Continue the original line only in the outer light elbow join,
+      // without drawing an artificial ring around the pad.
+      const out=side==='R'?-dx:dx;
+      const g=.51*blend*range(2,16,out)*range(120,245,edge)*envelope(r,8,15,reach,reach+3);
+      for(let k=0;k<3;k++)d[i+k]=Math.round(lerp(d[i+k],line[k],g));
+    }
+    c.putImageData(img,left,top);
+  }
   function renderFront(pose) {
     
 
@@ -1087,6 +1164,7 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
         drawPart(c, name, matrices[name]);
       }
     }
+    if(pose.clapArms){finishClapElbow(c,pose,rig,'R');finishClapElbow(c,pose,rig,'L');}
     drawHandPose(c, pose, rig);
 }
   function skeleton(view) {
