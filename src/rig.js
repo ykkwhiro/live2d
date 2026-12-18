@@ -373,7 +373,7 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
     const mt = state.time, ty = state.type;
     const env = (a,b,c,d) => envelope(mt,a,b,c,d);
     const M = {rootY:0, headPitch:0, headX:0, headY:0, mouthOpen:0, browY:0,
-      legSwingR:0, legSwingL:0, armFront:0, handPose:'', handPoseAmt:0,
+      legSwingR:0, legSwingL:0, walkWeight:0, walkLiftR:0, walkLiftL:0, armFront:0, handPose:'', handPoseAmt:0,
       torsoAdd:0, waistAdd:0, headAdd:0, shoulderRAdd:0, elbowRAdd:0,
       shoulderLAdd:0, elbowLAdd:0, wristRAdd:0, wristLAdd:0, skirtAdd:0,
       eyeMul:1, bowAdd:0, rootXAdd:0};
@@ -444,7 +444,16 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
       M.eyeMul = 1 - 0.5*g; M.mouthOpen = 0.45*g;
     } else if (ty === 'walk') {
       const g = env(0,0.4,2.8,3.2), ph = mt * TAU / 0.72;
-      M.legSwingR = 7.5*sin(ph)*g; M.legSwingL = -7.5*sin(ph)*g; M.armFront = g;
+      // One planted foot remains on the ground while the other swings.
+      // Each swing is separated by a brief double-support phase.
+      const cycle = mt / 0.72, swing = phase => {
+        const u = phase - Math.floor(phase);
+        return envelope(u, 0.03, 0.21, 0.25, 0.47);
+      };
+      M.walkWeight = g;
+      M.walkLiftR = swing(cycle) * g;
+      M.walkLiftL = swing(cycle + 0.5) * g;
+      M.armFront = g;
       M.shoulderRAdd = -11*sin(ph)*g; M.shoulderLAdd = 11*sin(ph)*g;
       M.elbowRAdd = -8*g; M.elbowLAdd = 8*g;
       M.rootY = -4.5*Math.abs(cos(ph))*g; M.torsoAdd = 2.2*sin(ph)*g;
@@ -475,6 +484,7 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
       headPitch: M.headPitch, headX: M.headX, headY: M.headY,
       mouthOpen: M.mouthOpen, browY: M.browY,
       legSwingR: M.legSwingR, legSwingL: M.legSwingL,
+      walkWeight: M.walkWeight, walkLiftR: M.walkLiftR, walkLiftL: M.walkLiftL,
       armFront: M.armFront, handPose: M.handPose, handPoseAmt: M.handPoseAmt,
 
       torso:
@@ -990,6 +1000,49 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
     c.restore();
   }
 
+  // Keep the cropped shoe rigid. Bend/foreshorten only the leg above the boot,
+  // mapping the source textures with adjoining horizontal bands and a locked
+  // stance endpoint. The hip stays attached to the moving waist under the skirt.
+  function drawWalkLeg(c, name, pose, rig) {
+    const image = images[name];
+    const side = name === 'leg_r' ? 'R' : 'L';
+    const joint = JOINT['hip' + side], hip = transformPoint(rig.waist, joint);
+    const lift = pose['walkLift' + side], w = pose.walkWeight;
+    const first = image.y, end = image.y + image.img.height, cuff = 998;
+    // Boot rests at the original ground height. It rises as a whole on swing.
+    const dxFoot = (side === 'R' ? 1 : -1) * 9 * lift, dyFoot = -42 * lift;
+    const hipDx = hip.x - joint.x, hipDy = hip.y - joint.y;
+    const legMap = y => {
+      const u = clamp((y - joint.y) / (cuff - joint.y));
+      const blend = smooth(u), knee = 4*u*(1-u) * lift;
+      return [
+        lerp(hipDx, dxFoot, blend) + (side === 'R' ? -1 : 1) * 11 * knee,
+        lerp(hipDy, dyFoot, u) - 11 * knee
+      ];
+    };
+    const nodes = [first, Math.max(first, joint.y)];
+    for (let y = joint.y + 16; y < cuff; y += 16) nodes.push(y);
+    nodes.push(cuff, end);
+    for (let i = 1; i < nodes.length; i++) {
+      const a = nodes[i-1], b = nodes[i];
+      if (a >= b) continue;
+      const A = legMap(a), B = legMap(b);
+      // Match the idle stance at activation boundaries, where the legacy waist
+      // tilt still contributes its very small rest transform.
+      for (const [y, D] of [[a,A],[b,B]]) {
+        const old = transformPoint(rig.waist,{x:joint.x,y});
+        D[0] = lerp(old.x - joint.x, D[0], w);
+        D[1] = lerp(old.y - y, D[1], w);
+      }
+      const dx = (B[0] - A[0]) / (b - a), dy = (B[1] - A[1]) / (b - a);
+      c.save();
+      c.setTransform(1, 0, dx, 1+dy, A[0]-a*dx, A[1]-a*dy);
+      c.drawImage(image.img, 0, a-first, image.img.width, b-a,
+        image.x, a, image.img.width, b-a);
+      c.restore();
+    }
+  }
+
   const armLayers={upperarm_r:true,upperarm_l:true,forearm_r:true,forearm_l:true};
   let lastRig=null,lastPose=null,lastMatrices=null;
   // ピース/ハートの指は手ラスタに手続き描画で重ねる (指リグではない)
@@ -1048,6 +1101,10 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
     lastRig = rig; lastPose = pose; lastMatrices = matrices;
 
     for (const name of order) {
+      if (pose.walkWeight > 0.001 && (name === 'leg_l' || name === 'leg_r')) {
+        drawWalkLeg(c, name, pose, rig);
+        continue;
+      }
       const pair=armLayers[name];
       if(pair){
         const side=name.at(-1),prefix=coat.checked?'joint_':'joint_bare_';
