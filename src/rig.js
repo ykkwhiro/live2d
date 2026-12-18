@@ -3502,6 +3502,49 @@ function projectFixedNod(source,dip,k){
  return dst;
 }
 
+
+// Angle and motion share the already-resolved head surface. Rotate that
+// surface as one (hat, hair and features), taper the displacement into the
+// stationary collar, and retain the same UV/sample on both sides of a seam.
+function fixedTiltView(){
+ return [22.5,-22.5,45,-45].some(a=>Math.abs(+angle.value-a)<.001)&&Math.abs(+turnGain.value-1)<.001&&
+   !externalWaist.active&&!inspecting();
+}
+function finishFixedTilt(){
+ action.type='idle';action.fixedTilt=false;action.tiltAmount=0;
+ panel.querySelector('.motionStatus').textContent='';
+ for(const b of panel.querySelectorAll('.motions button'))b.setAttribute('aria-pressed','false');
+}
+function fixedTiltAmount(){
+ return action.type==='tilt'&&action.fixedTilt&&fixedTiltView()?(action.tiltAmount||0):0;
+}
+let tiltWarpBuffer=null;
+function projectFixedTilt(source,amount,pivot){
+ const out=(tiltWarpBuffer??=new ImageData(W,H)),dst=out.data,src=source.data;
+ dst.set(src);
+ const ax=pivot[0],ay=pivot[1],r=13*DEG*amount,c=cos(r),s=sin(r),tx=7*amount;
+ for(let y=6;y<281;y++)for(let x=120;x<750;x++){
+   let qx=x,qy=y;
+   for(let q=0;q<8;q++){
+     const dx=clamp(qx-ax,-108,108),dy=qy-ay;
+     const mix=envelope(qx,128,300,567,738)*(1-range(224,280,qy));
+     qx=x-mix*((c-1)*dx-s*dy+tx);
+     qy=y-mix*(s*dx+(c-1)*dy);
+   }
+   if(qx===x&&qy===y)continue;
+   const X=Math.floor(qx),Y=Math.floor(qy),f=qx-X,g=qy-Y,o=4*(y*W+x);
+   if(X<0||Y<0||X>=W-1||Y>=H-1){dst[o]=dst[o+1]=dst[o+2]=dst[o+3]=0;continue;}
+   const a=4*(Y*W+X),b=a+W*4;
+   const p0=(1-f)*(1-g)*src[a+3],p1=f*(1-g)*src[a+7];
+   const p2=(1-f)*g*src[b+3],p3=f*g*src[b+7];
+   const alpha=p0+p1+p2+p3;
+   dst[o+3]=alpha;
+   if(alpha>0)for(let i=0;i<3;i++)dst[o+i]=(p0*src[a+i]+p1*src[a+4+i]+p2*src[b+i]+p3*src[b+4+i])/alpha;
+   else dst[o]=dst[o+1]=dst[o+2]=0;
+ }
+ return out;
+}
+
 function draw(){
  if(!ready)return;
  syncAngledIdleUI();
@@ -3537,7 +3580,10 @@ function draw(){
  if(pitch){rfBlend.open=eyeOpen;rfStamp++;}
  if(idleBlink){rfValues.blinkL=idleL;rfValues.blinkR=idleR;rfStamp++;}
  finishArms(t);
- ctx.putImageData(bodyOutput(pitch?projectFixedNod(frame,pitch,fixedNodKey(input)):frame),0,0);
+ const tilt=fixedTiltAmount();
+ const neck=tilt?active.find(m=>m.name==='neck'):null;
+ const projected=neck?projectFixedTilt(frame,tilt,project(neck,[432,247],neck.progress??t)):pitch?projectFixedNod(frame,pitch,fixedNodKey(input)):frame;
+ ctx.putImageData(bodyOutput(projected),0,0);
  ctx.save();
  for(const m of active){
    const progress=m.progress??t;
@@ -3571,6 +3617,7 @@ function draw(){
 }
 let anchor=null,taps=0,timer;
 function setAngle(a){
+ if(action.type==="tilt"&&action.fixedTilt)finishFixedTilt();
  if(action.type==="nod"&&action.fixedNod)finishFixedNod();
  if(action.type==="wave"&&action.fixedWave)stopFixedWave();
  drag=null;angle.value=clamp(a,-45,45);
@@ -3613,12 +3660,13 @@ let lastFrameT=0,settleUntil=0;
 function playMotion(type){
   const fixedWave=type==='wave'&&fixedWaveView();
   const fixedNod=type==='nod'&&fixedNodView();
+  const fixedTilt=type==='tilt'&&fixedTiltView();
   const keepAngledIdle=type==='idle'&&angledIdleView();
-  if(+angle.value&&!fixedWave&&!fixedNod&&!keepAngledIdle)setAngle(0);
+  if(+angle.value&&!fixedWave&&!fixedNod&&!fixedTilt&&!keepAngledIdle)setAngle(0);
   if(keepAngledIdle&&!idleMotion.checked&&!bodyRunning())bodySet({reset:true,render:false});
   resetPhys();
   if(type==='idle')idleMotion.checked=true;
-  action={type,start:performance.now()/1000,fixedWave,fixedNod};
+  action={type,start:performance.now()/1000,fixedWave,fixedNod,fixedTilt};
   const st=panel.querySelector('.motionStatus');
   const label=(MOTIONS.find(m=>m[0]===type)||[])[1]||type;
   if(st)st.textContent=label+' 再生中';
@@ -3629,6 +3677,16 @@ function playMotion(type){
 function animate(now){
  const t=now/1000, dt=clamp(t-(lastFrameT||t),0,0.05); lastFrameT=t;
  const rfChanged=rfTick(t,dt||1/60);
+ if(action.type==='tilt'&&action.fixedTilt){
+   const elapsed=Math.max(0,t-action.start);
+   if(!fixedTiltView()||elapsed>=ACTION_DURATION.tilt)finishFixedTilt();
+   else{
+     const blend=smooth(clamp(Math.min(elapsed/.28,(ACTION_DURATION.tilt-elapsed)/.34,1)));
+     action.tiltAmount=envelope(elapsed,.1,.7,1.7,2.3)*blend;
+   }
+   if(bodyPreviewOn())bodyUpdate(t,+angle.value);
+   draw();requestAnimationFrame(animate);return;
+ }
  if(action.type==='nod'&&action.fixedNod){
    const elapsed=Math.max(0,t-action.start);
    if(!fixedNodView()||elapsed>=ACTION_DURATION.nod)finishFixedNod();
