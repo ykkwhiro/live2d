@@ -2112,6 +2112,17 @@ function raster(model,t){
      if(model.insideSleeve&&!sleeveMask[index])continue;
      if(model.coveredSide&&material!==im&&sleeveMask[index])continue;
      let coverage=model.opacity??1;
+     if(model.waveSkinTrim&&material===im){
+       const X=s+.5+im.x,Y=r+.5+im.y;
+       const trim=envelope(Y,342,353,392,401)*model.waveSkinTrim;
+       if(trim) {
+         // The bare upper-arm crop includes a narrow purple cup fringe
+         // that was hidden by the torso at rest. Its UV is not skin.
+         const edge=sectionAt([[342,515.7],[350,516.6],[356,517.2],[366,517.3],
+           [373,516.5],[380,514.5],[389,511.4],[395,512.7],[401,515]],Y)[1];
+         coverage*=lerp(1,range(edge-.45,edge+.65,X),trim);
+       }
+     }
      // Slivers at the front seam must not paint an opaque texel as
      // soon as their width crosses the first sample centre.
      if(material!==im&&(model.panels||model.backPanel||model.sleevePanel))
@@ -3298,10 +3309,10 @@ function bodyLayerWarp(name){
  };
 }
 
-// Issue #1: fixed +22.5° only. This animation deforms existing sleeve
+// Issue #1: reviewed fixed yaw poses. This animation deforms existing sleeve
 // triangles; all other views and the original front wave retain their paths.
 function fixedWaveView(){
- return Math.abs(+angle.value-22.5)<.001&&Math.abs(+turnGain.value-1)<.001&&
+ return [22.5,-22.5,45,-45].some(a=>Math.abs(+angle.value-a)<.001)&&Math.abs(+turnGain.value-1)<.001&&
    !externalWaist.active&&!inspecting();
 }
 function stopFixedWave(){
@@ -3309,12 +3320,15 @@ function stopFixedWave(){
  panel.querySelector('.motionStatus').textContent='';
  for(const b of panel.querySelectorAll('.motions button'))b.setAttribute('aria-pressed','false');
 }
-function deformFixedWave(active,t,seconds){
- const shoulderAngle=-62*envelope(seconds,.05,.65,2.16,2.76)*DEG;
+function deformFixedWave(active,t,seconds,view){
+ const farLeft=view==='diag2';
+ const shoulderProgress=envelope(seconds,.05,.65,2.16,2.76);
+ const shoulderAngle=-62*shoulderProgress*DEG;
+ const bareExtreme=!coat.checked&&view==='diag'&&t>.9;
  // The projected view needs less elbow flex: beyond ~105° the original
  // sleeve crop folds through itself and can separate at the wrist.
- const elbowAngle=(-86*envelope(seconds,0,.59,2.22,2.85)+
-   12*sin((seconds-.60)*TAU*1.75)*envelope(seconds,.60,.78,1.99,2.18))*DEG;
+ const elbowAngle=(-(farLeft?76:86)*envelope(seconds,0,.59,2.22,2.85)+
+   (farLeft?10:12)*sin((seconds-.60)*TAU*1.75)*envelope(seconds,.60,.78,1.99,2.18))*DEG;
  if(Math.abs(shoulderAngle)+Math.abs(elbowAngle)<1e-8)return;
  const upper=active.find(m=>m.name==='upperarm_l'), lower=active.find(m=>m.name==='forearm_l');
  const S=project(upper,[534,281],upper.progress??t),E=project(lower,[542,429],lower.progress??t);
@@ -3327,7 +3341,17 @@ function deformFixedWave(active,t,seconds){
    m.vertices=m.vertices.map(([x,y,u,v])=>{
      const influence=f(x,y);
      if(!influence)return [x,y,u,v];
-     const X=x+u*phase,Y=y+v*phase,[A,B]=rot(X,Y,E,ec,es);
+     let X=x+u*phase;
+     const Y=y+v*phase;
+     if(bareExtreme&&y>=291&&y<=520){
+       // The side pose hides the arm's inner width behind the torso at
+       // rest. Reveal it gradually from the existing skin UVs as it lifts.
+       const center=sectionAt([[291,536],[365,538],[429,542],[478,557],[520,574]],y)[1];
+       const C=project(m,[center,y],phase)[0];
+       const reveal=.82*range(.12,.82,shoulderProgress)*envelope(y,289,334,439,520);
+       X=lerp(X,C+.93*(x-center),reveal);
+     }
+     const [A,B]=rot(X,Y,E,ec,es);
      const bend=range(396,459,y);
      const [C,D]=rot(lerp(X,A,bend),lerp(Y,B,bend),S,sc,ss);
      return [x,y,lerp(X,C,influence)/phase-x/phase,lerp(Y,D,influence)/phase-y/phase];
@@ -3336,13 +3360,13 @@ function deformFixedWave(active,t,seconds){
  const seam=(x,y)=>range(253,305,y);
  bend(upper,upper.progress??t,seam);
  bend(lower,lower.progress??t,seam);
- if(lower.sleevePanel)lower.sleevePanel=sleeveSurface(lower,sideArt.diag,t,lower.foreground);
+ if(lower.sleevePanel)lower.sleevePanel=sleeveSurface(lower,sideArt[view],t,lower.foreground);
  for(const hand of active.filter(m=>m.name==='hand_l'))bend(hand,hand.progress??t,()=>1);
  const arms=active.find(m=>m.name==='arms');
  bend(arms,arms.progress??t,(x,y)=>range(469,510,x));
  const shoulders=active.find(m=>m.name==='shoulders');
  for(const m of [...(arms.underlay??[]),...(shoulders.underlay??[])]){
-   if(m.source===images.motionUpperL){bend(m,m.phase??1,seam);m.waveWrapWeight=1-range(.005,.2,Math.abs(shoulderAngle)+Math.abs(elbowAngle));}
+   if(m.source===images.motionUpperL){bend(m,m.phase??1,seam);m.waveWrapWeight=1-range(.005,.2,Math.abs(shoulderAngle)+Math.abs(elbowAngle));if(farLeft&&!coat.checked)m.waveSkinTrim=range(.10,.55,shoulderProgress);}
  }
 }
 
@@ -3361,7 +3385,7 @@ function draw(){
  const active=value>0?sideCheek63(rightFace61(hair,raw,t).map(m=>smoothBangRoot62(m,t)),t):planCheek60(hair,view,t);
  frame.data.fill(0);
  frontArms(active,view,t,value);
- if(action.type==="wave"&&action.fixedWave&&fixedWaveView())deformFixedWave(active,t,action.waveSeconds??0);
+ if(action.type==="wave"&&action.fixedWave&&fixedWaveView())deformFixedWave(active,t,action.waveSeconds??0,view);
  let cheekBand64=null;
  for(const m of active){
    if(value>0&&t>.16&&m.name==='side_hair'&&m.visible)cheekBand64=captureCheek64();
