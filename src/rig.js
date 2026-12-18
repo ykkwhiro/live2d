@@ -3439,8 +3439,18 @@ function deformFixedWave(active,t,seconds,view){
 // A fixed-angle nod projects a single turned face/head surface.  Apply the
 // lattice after the cheek/hair occlusion solve so all adjoining seams share
 // identical displaced coordinates rather than exposing an old edge.
+// Fixed nod registrations measured against the turned image.  The
+// crown / bob footprint and the shorter inner facial depth window have
+// distinct anchors; the neck fades into the unwarped collar separately.
+const fixedNodKeys=[
+ {yaw:-45,   crown:[301,333,511,554], top:[32,64,218,273], face:[353,385,446,485], depth:[77,132,198,242], lift:3.9, roll:10.1, lateral:.91},
+ {yaw:-22.5, crown:[304,337,516,557], top:[35,65,220,273], face:[359,397,454,495], depth:[79,135,199,243], lift:4.2, roll:10.5, lateral:.94},
+ {yaw:22.5,  crown:[315,348,526,567], top:[39,66,221,273], face:[373,407,469,507], depth:[81,137,200,244], lift:4.25,roll:10.7, lateral:1},
+ {yaw:45,    crown:[310,341,533,574], top:[34,68,223,276], face:[382,416,483,516], depth:[83,139,204,247], lift:3.95,roll:10.05,lateral:-1.12},
+];
+const fixedNodKey=(value)=>fixedNodKeys.find(k=>Math.abs(value-k.yaw)<.001);
 function fixedNodView(){
- return Math.abs(+angle.value-22.5)<.001&&Math.abs(+turnGain.value-1)<.001&&
+ return !!fixedNodKey(+angle.value)&&Math.abs(+turnGain.value-1)<.001&&
    !externalWaist.active&&!inspecting();
 }
 function finishFixedNod(){
@@ -3452,22 +3462,27 @@ function fixedNodPitch(){
  return action.type==='nod'&&action.fixedNod&&fixedNodView()?(action.nodPitch||0):0;
 }
 let nodWarpBuffer=null;
-function projectFixedNod(source,dip){
- if(dip<=.00001)return source;
+function projectFixedNod(source,dip,k){
+ if(!k||dip<=.00001)return source;
  // Each column anchors to the stationary collar. Projection curves
  // roll the nose/eyes farther forward than the crown and chin.
  const dst=(nodWarpBuffer??=new ImageData(W,H));
  const out=dst.data,src=source.data;
  out.set(src);
- const lx=315,rx=567,ly=39,ry=273;
+ const [lx,ix,jx,rx]=k.crown,[ly,iy,jy,ry]=k.top;
+ const [fx,fi,fj,fr]=k.face,[dy,di,dj,dr]=k.depth;
  function field(x,y){
-   const footprint=envelope(x,lx,348,526,rx)*envelope(y,ly,66,221,ry);
-   const profile=envelope(y,81,137,200,244);
-   const face=envelope(x,373,407,469,507);
+   const footprint=envelope(x,lx,ix,jx,rx)*envelope(y,ly,iy,jy,ry);
+   const profile=envelope(y,dy,di,dj,dr);
+   const face=envelope(x,fx,fi,fj,fr);
    // A narrow depth difference acts like a slightly pitched convex
    // facial surface, not independent cutout pivots.
    const z=profile*(.72+.32*face);
-   return [footprint*(.4-1.05*z),footprint*(4.25+10.7*z)];
+   // Preserve +22.5's exact settled shape (lateral=1, original origin).
+   // At the other keyed yaws, shift the facial depth contour toward the
+   // turned centre rather than dragging the whole cap or hair margin.
+   const lateral=k.yaw===22.5?.4-1.05*z:.10+k.lateral*(z-.34);
+   return [footprint*lateral,footprint*(k.lift+k.roll*z)];
  }
  for(let y=ly;y<ry;y++)for(let x=lx;x<rx;x++){
    let qx=x,qy=y;
@@ -3522,7 +3537,7 @@ function draw(){
  if(pitch){rfBlend.open=eyeOpen;rfStamp++;}
  if(idleBlink){rfValues.blinkL=idleL;rfValues.blinkR=idleR;rfStamp++;}
  finishArms(t);
- ctx.putImageData(bodyOutput(pitch?projectFixedNod(frame,pitch):frame),0,0);
+ ctx.putImageData(bodyOutput(pitch?projectFixedNod(frame,pitch,fixedNodKey(input)):frame),0,0);
  ctx.save();
  for(const m of active){
    const progress=m.progress??t;
