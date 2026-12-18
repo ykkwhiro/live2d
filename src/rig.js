@@ -3370,6 +3370,57 @@ function deformFixedWave(active,t,seconds,view){
  }
 }
 
+// A fixed-angle nod projects a single turned face/head surface.  Apply the
+// lattice after the cheek/hair occlusion solve so all adjoining seams share
+// identical displaced coordinates rather than exposing an old edge.
+function fixedNodView(){
+ return Math.abs(+angle.value-22.5)<.001&&Math.abs(+turnGain.value-1)<.001&&
+   !externalWaist.active&&!inspecting();
+}
+function finishFixedNod(){
+ action.type='idle';action.fixedNod=false;action.nodPitch=0;
+ panel.querySelector('.motionStatus').textContent='';
+ for(const b of panel.querySelectorAll('.motions button'))b.setAttribute('aria-pressed','false');
+}
+function fixedNodPitch(){
+ return action.type==='nod'&&action.fixedNod&&fixedNodView()?(action.nodPitch||0):0;
+}
+let nodWarpBuffer=null;
+function projectFixedNod(source,dip){
+ if(dip<=.00001)return source;
+ // Each column anchors to the stationary collar. Projection curves
+ // roll the nose/eyes farther forward than the crown and chin.
+ const dst=(nodWarpBuffer??=new ImageData(W,H));
+ const out=dst.data,src=source.data;
+ out.set(src);
+ const lx=315,rx=567,ly=39,ry=273;
+ function field(x,y){
+   const footprint=envelope(x,lx,348,526,rx)*envelope(y,ly,66,221,ry);
+   const profile=envelope(y,81,137,200,244);
+   const face=envelope(x,373,407,469,507);
+   // A narrow depth difference acts like a slightly pitched convex
+   // facial surface, not independent cutout pivots.
+   const z=profile*(.72+.32*face);
+   return [footprint*(.4-1.05*z),footprint*(4.25+10.7*z)];
+ }
+ for(let y=ly;y<ry;y++)for(let x=lx;x<rx;x++){
+   let qx=x,qy=y;
+   for(let i=0;i<4;i++){
+      const [dx,dy]=field(qx,qy);qx=x-dip*dx;qy=y-dip*dy;
+   }
+   if(qx===x&&qy===y)continue;
+   const X=Math.floor(qx),Y=Math.floor(qy),f=qx-X,g=qy-Y;
+   const a=4*(Y*W+X),b=a+W*4,o=4*(y*W+x);
+   const v00=(1-f)*(1-g)*src[a+3],v10=f*(1-g)*src[a+7];
+   const v01=(1-f)*g*src[b+3],v11=f*g*src[b+7];
+   const sum=v00+v10+v01+v11;
+   out[o+3]=sum;
+   if(sum>0)for(let c=0;c<3;c++)out[o+c]=(v00*src[a+c]+v10*src[a+c+4]+v01*src[b+c]+v11*src[b+c+4])/sum;
+   else out[o]=out[o+1]=out[o+2]=0;
+ }
+ return dst;
+}
+
 function draw(){
  if(!ready)return;
  turnGain.disabled=editor.open;
@@ -3386,14 +3437,17 @@ function draw(){
  frame.data.fill(0);
  frontArms(active,view,t,value);
  if(action.type==="wave"&&action.fixedWave&&fixedWaveView())deformFixedWave(active,t,action.waveSeconds??0,view);
+ const pitch=fixedNodPitch(), eyeOpen=rfBlend.open;
+ if(pitch){rfBlend.open*=1-.22*pitch;rfStamp++;}
  let cheekBand64=null;
  for(const m of active){
    if(value>0&&t>.16&&m.name==='side_hair'&&m.visible)cheekBand64=captureCheek64();
    raster(rfRasterFace(value>=0?mouthOnly70(m):m),m.progress??t);
    if(cheekBand64&&m.name==='front_hair'&&m.visible)resolveCheekEdge64(t,cheekBand64);
  }
+ if(pitch){rfBlend.open=eyeOpen;rfStamp++;}
  finishArms(t);
- ctx.putImageData(bodyOutput(frame),0,0);
+ ctx.putImageData(bodyOutput(pitch?projectFixedNod(frame,pitch):frame),0,0);
  ctx.save();
  for(const m of active){
    const progress=m.progress??t;
@@ -3427,6 +3481,7 @@ function draw(){
 }
 let anchor=null,taps=0,timer;
 function setAngle(a){
+ if(action.type==="nod"&&action.fixedNod)finishFixedNod();
  if(action.type==="wave"&&action.fixedWave)stopFixedWave();
  drag=null;angle.value=clamp(a,-45,45);
  action.type='idle';clearTimeout(timer);taps=0;draw();
@@ -3463,10 +3518,11 @@ for(const name of ['',...names.filter(n=>!['torso','jacket_front2','decollete','
 let lastFrameT=0,settleUntil=0;
 function playMotion(type){
   const fixedWave=type==='wave'&&fixedWaveView();
-  if(+angle.value&&!fixedWave)setAngle(0);
+  const fixedNod=type==='nod'&&fixedNodView();
+  if(+angle.value&&!fixedWave&&!fixedNod)setAngle(0);
   resetPhys();
   if(type==='idle')idleMotion.checked=true;
-  action={type,start:performance.now()/1000,fixedWave};
+  action={type,start:performance.now()/1000,fixedWave,fixedNod};
   const st=panel.querySelector('.motionStatus');
   const label=(MOTIONS.find(m=>m[0]===type)||[])[1]||type;
   if(st)st.textContent=label+' 再生中';
@@ -3476,6 +3532,17 @@ function playMotion(type){
 function animate(now){
  const t=now/1000, dt=clamp(t-(lastFrameT||t),0,0.05); lastFrameT=t;
  const rfChanged=rfTick(t,dt||1/60);
+ if(action.type==='nod'&&action.fixedNod){
+   const elapsed=Math.max(0,t-action.start);
+   if(!fixedNodView()||elapsed>=ACTION_DURATION.nod)finishFixedNod();
+   else{
+     const n=envelope(elapsed,.1,.35,1.45,1.75)*(.5-.5*cos(elapsed*TAU/.62));
+     const blend=smooth(clamp(Math.min(elapsed/.28,(ACTION_DURATION.nod-elapsed)/.34,1)));
+     action.nodPitch=n*blend;
+   }
+   if(bodyPreviewOn())bodyUpdate(t,+angle.value);
+   draw();requestAnimationFrame(animate);return;
+ }
  if(action.type==='wave'&&action.fixedWave&&!fixedWaveView())stopFixedWave();
  if(action.type==='wave'&&action.fixedWave){
    const elapsed=Math.max(0,t-action.start);
@@ -3524,6 +3591,7 @@ function animate(now){
 // cos横圧縮の近似は使わない。ピッチは腰中心の縦圧縮、ロールは画面回転で受ける。
 const externalWaist={active:false,viewAngleDeg:0,pitchDeg:0,rollDeg:0,lastSent:0};
 function setWaist(input={}){
+ if(action.type==="nod"&&action.fixedNod)finishFixedNod();
   externalWaist.active=input.active!==false;
   externalWaist.viewAngleDeg=clamp(+input.viewAngleDeg||0,-45,45);
   externalWaist.pitchDeg=clamp(+input.pitchDeg||0,-20,60);
