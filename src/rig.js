@@ -397,7 +397,7 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
     const mt = state.time, ty = state.type;
     const env = (a,b,c,d) => envelope(mt,a,b,c,d);
     const M = {rootY:0, headPitch:0, headX:0, headY:0, mouthOpen:0, browY:0,
-      legSwingR:0, legSwingL:0, armFront:0, clapArms:0, handPose:'', handPoseAmt:0,
+      legSwingR:0, legSwingL:0, walkWeight:0, walkLiftR:0, walkLiftL:0, armFront:0, clapArms:0, handPose:'', handPoseAmt:0,
       torsoAdd:0, waistAdd:0, headAdd:0, shoulderRAdd:0, elbowRAdd:0,
       shoulderLAdd:0, elbowLAdd:0, wristRAdd:0, wristLAdd:0, skirtAdd:0,
       eyeMul:1, bowAdd:0, rootXAdd:0};
@@ -427,8 +427,10 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
       const crouch = env(0,0.16,0.16,0.30), airU = clamp((mt-0.30)/0.55);
       const air = (mt>=0.30 && mt<=0.85) ? 4*airU*(1-airU) : 0;
       const g = env(0.18,0.42,1.35,1.85);
-      M.rootY = 8*crouch - 34*air + 6*env(0.85,1.0,1.0,1.3);
-      M.shoulderRAdd = 104*g; M.elbowRAdd = 30*g; M.shoulderLAdd = -104*g; M.elbowLAdd = -30*g;
+      M.rootY = 8*crouch - 20*air + 6*env(0.85,1.0,1.0,1.3);
+      const arcBend = 42 * sin(Math.PI*g);
+      M.shoulderRAdd = 93*g; M.elbowRAdd = 30*g + arcBend;
+      M.shoulderLAdd = -93*g; M.elbowLAdd = -30*g - arcBend;
       M.headPitch = -7*g; M.browY = -5*g; M.mouthOpen = 1.0*g; M.skirtAdd = 5*air;
     } else if (ty === 'clap') {
       // Raise and lower on a separate envelope so every beat has a clear
@@ -458,7 +460,7 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
       M.shoulderRAdd = 52*pump; M.elbowRAdd = 118*pump;
       M.shoulderLAdd = -14*g; M.elbowLAdd = 30*g;
       M.torsoAdd = 2.5*g; M.headAdd = -3*g; M.rootY = -4*g; M.mouthOpen = 0.7*g; M.browY = 2*g;
-      M.handPose = ''; M.handPoseAmt = 0; // 握りこぶし素材なし
+      M.handPose = 'guts_fist'; M.handPoseAmt = env(.17,.43,1.62,1.90);
     } else if (ty === 'peace') {
       const g = env(0.05,0.55,1.9,2.35);
       M.shoulderLAdd = -34*g; M.elbowLAdd = -132*g; M.wristLAdd = 10*g;
@@ -483,7 +485,16 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
       M.eyeMul = 1 - 0.5*g; M.mouthOpen = 0.45*g;
     } else if (ty === 'walk') {
       const g = env(0,0.4,2.8,3.2), ph = mt * TAU / 0.72;
-      M.legSwingR = 7.5*sin(ph)*g; M.legSwingL = -7.5*sin(ph)*g; M.armFront = g;
+      // One planted foot remains on the ground while the other swings.
+      // Each swing is separated by a brief double-support phase.
+      const cycle = mt / 0.72, swing = phase => {
+        const u = phase - Math.floor(phase);
+        return envelope(u, 0.03, 0.21, 0.25, 0.47);
+      };
+      M.walkWeight = g;
+      M.walkLiftR = swing(cycle) * g;
+      M.walkLiftL = swing(cycle + 0.5) * g;
+      M.armFront = g;
       M.shoulderRAdd = -11*sin(ph)*g; M.shoulderLAdd = 11*sin(ph)*g;
       M.elbowRAdd = -8*g; M.elbowLAdd = 8*g;
       M.rootY = -4.5*Math.abs(cos(ph))*g; M.torsoAdd = 2.2*sin(ph)*g;
@@ -514,6 +525,7 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
       headPitch: M.headPitch, headX: M.headX, headY: M.headY,
       mouthOpen: M.mouthOpen, browY: M.browY,
       legSwingR: M.legSwingR, legSwingL: M.legSwingL,
+      walkWeight: M.walkWeight, walkLiftR: M.walkLiftR, walkLiftL: M.walkLiftL,
       armFront: M.armFront, clapArms:M.clapArms, handPose: M.handPose, handPoseAmt: M.handPoseAmt,
 
       torso:
@@ -1044,6 +1056,49 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
     c.restore();
   }
 
+  // Keep the cropped shoe rigid. Bend/foreshorten only the leg above the boot,
+  // mapping the source textures with adjoining horizontal bands and a locked
+  // stance endpoint. The hip stays attached to the moving waist under the skirt.
+  function drawWalkLeg(c, name, pose, rig) {
+    const image = images[name];
+    const side = name === 'leg_r' ? 'R' : 'L';
+    const joint = JOINT['hip' + side], hip = transformPoint(rig.waist, joint);
+    const lift = pose['walkLift' + side], w = pose.walkWeight;
+    const first = image.y, end = image.y + image.img.height, cuff = 998;
+    // Boot rests at the original ground height. It rises as a whole on swing.
+    const dxFoot = (side === 'R' ? 1 : -1) * 9 * lift, dyFoot = -42 * lift;
+    const hipDx = hip.x - joint.x, hipDy = hip.y - joint.y;
+    const legMap = y => {
+      const u = clamp((y - joint.y) / (cuff - joint.y));
+      const blend = smooth(u), knee = 4*u*(1-u) * lift;
+      return [
+        lerp(hipDx, dxFoot, blend) + (side === 'R' ? -1 : 1) * 11 * knee,
+        lerp(hipDy, dyFoot, u) - 11 * knee
+      ];
+    };
+    const nodes = [first, Math.max(first, joint.y)];
+    for (let y = joint.y + 16; y < cuff; y += 16) nodes.push(y);
+    nodes.push(cuff, end);
+    for (let i = 1; i < nodes.length; i++) {
+      const a = nodes[i-1], b = nodes[i];
+      if (a >= b) continue;
+      const A = legMap(a), B = legMap(b);
+      // Match the idle stance at activation boundaries, where the legacy waist
+      // tilt still contributes its very small rest transform.
+      for (const [y, D] of [[a,A],[b,B]]) {
+        const old = transformPoint(rig.waist,{x:joint.x,y});
+        D[0] = lerp(old.x - joint.x, D[0], w);
+        D[1] = lerp(old.y - y, D[1], w);
+      }
+      const dx = (B[0] - A[0]) / (b - a), dy = (B[1] - A[1]) / (b - a);
+      c.save();
+      c.setTransform(1, 0, dx, 1+dy, A[0]-a*dx, A[1]-a*dy);
+      c.drawImage(image.img, 0, a-first, image.img.width, b-a,
+        image.x, a, image.img.width, b-a);
+      c.restore();
+    }
+  }
+
   const armLayers={upperarm_r:true,upperarm_l:true,forearm_r:true,forearm_l:true};
   let lastRig=null,lastPose=null,lastMatrices=null;
   // ピース/ハートの指は手ラスタに手続き描画で重ねる (指リグではない)
@@ -1087,6 +1142,58 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
     }
     c.restore();
   }
+  // One continuously deforming hand contour, drawn in the native wrist's frame.
+  // The original raster and this contour are mutually exclusive, so no ghost fingers.
+  function drawGutsFist(c, matrix, q) {
+    const wrist=JOINT.wristR, finger=JOINT.fingerR;
+    const len=Math.hypot(finger.x-wrist.x,finger.y-wrist.y);
+    const dy=(finger.y-wrist.y)/len,dx=(finger.x-wrist.x)/len;
+    // Bezier paths in hand-local coordinates: y follows the finger axis, (0,0) is the wrist.
+    const A=[
+      [-11,-13],[ -10,-6,-10,2,-12,11],[-12,21,-20,31,-21,42],
+      [-22,53,-24,62,-23,70],[-22,76,-22,84,-20,86],
+      [-16,87,-13,71,-10,61],[-6,72,-3,84,1,88],
+      [7,88,10,77,6,71],[5,66,1,60,-2,56],
+      [2,58,8,64,13,66],[20,64,15,57,11,52],
+      [8,48,8,42,10,36],[14,24,17,15,12,6],
+      [11,0,11,-6,10,-13]
+    ],B=[
+      [-11,-13],[-10,-7,-11,2,-13,9],[-14,15,-19,18,-21,25],
+      [-24,31,-24,38,-21,42],[-19,45,-16,46,-13,45],
+      [-11,48,-6,49,-3,46],[-1,50,5,50,8,47],
+      [12,49,17,46,18,43],[22,43,24,39,23,34],
+      [23,31,23,29,21,26],[17,22,13,20,10,18],
+      [8,15,10,11,11,9],[12,4,11,-3,10,-6],
+      [10,-8,10,-11,10,-13]
+    ];
+    c.save();c.setTransform(...matrix);
+    c.transform(dy,-dx,dx,dy,wrist.x,wrist.y);
+    c.lineCap='round';c.lineJoin='round';c.beginPath();
+    for(let i=0;i<A.length;i++){
+      const p=A[i].map((u,j)=>lerp(u,B[i][j],q));
+      if(i===0)c.moveTo(...p);else c.bezierCurveTo(...p);
+    }
+    c.closePath();
+    const skin=c.createLinearGradient(-20,7,20,40);
+    skin.addColorStop(0,'#f9eadf');skin.addColorStop(.41,'#fae8dc');
+    skin.addColorStop(.67,'#efc6b9');skin.addColorStop(1,'#ba7d77');
+    c.fillStyle=skin;c.fill();c.lineWidth=1.65;c.strokeStyle='#765354';c.stroke();
+    c.save();c.clip();
+    const hue=c.createRadialGradient(-7,20,0,-7,27,27);
+    hue.addColorStop(0,'#fff5e8b3');hue.addColorStop(1,'#fff5e800');
+    c.fillStyle=hue;c.fillRect(-30,-13,60,105);
+    c.strokeStyle='#915e5e';c.lineWidth=1.45;c.beginPath();
+    c.moveTo(lerp(-1,15,q),lerp(31,24,q));
+    c.bezierCurveTo(lerp(3,6,q),lerp(41,23,q),lerp(-9,2,q),lerp(46,24,q),lerp(-12,-2,q),lerp(57,31,q));
+    c.bezierCurveTo(lerp(-11,-6,q),lerp(69,36,q),lerp(-8,-4,q),lerp(80,38,q),lerp(-5,1,q),lerp(87,37,q));
+    c.stroke();
+    c.globalAlpha=q*q;c.strokeStyle='#885152';c.lineWidth=1.3;
+    for(const [x,y,ex,ey] of [[-13,44,-12,40],[-3,46,-1,41],[8,46,10,41],[18,42,19,38]]){
+      c.beginPath();c.moveTo(x,y);c.quadraticCurveTo(x,ey,ex,ey);c.stroke();
+    }
+    c.globalAlpha=.65*q;c.strokeStyle='#fff2e7';c.lineWidth=1.4;c.beginPath();c.moveTo(9,25);c.quadraticCurveTo(1,25,-2,31);c.stroke();
+    c.restore();c.restore();
+  }
   function finishClapElbow(c,pose,rig,side){
     const blend=range(.49,.86,pose.clapArms);
     if(!blend)return;
@@ -1125,6 +1232,10 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
     lastRig = rig; lastPose = pose; lastMatrices = matrices;
 
     for (const name of order) {
+      if (pose.walkWeight > 0.001 && (name === 'leg_l' || name === 'leg_r')) {
+        drawWalkLeg(c, name, pose, rig);
+        continue;
+      }
       const pair=armLayers[name];
       if(pair){
         const side=name.at(-1),prefix=coat.checked?'joint_':'joint_bare_';
@@ -1161,7 +1272,9 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
           [0, 0, W, 802]
         );
       } else {
-        drawPart(c, name, matrices[name]);
+        if(name==='hand_r' && pose.handPose==='guts_fist' && pose.handPoseAmt>.03)
+          drawGutsFist(c,matrices[name],pose.handPoseAmt);
+        else drawPart(c, name, matrices[name]);
       }
     }
     if(pose.clapArms){finishClapElbow(c,pose,rig,'R');finishClapElbow(c,pose,rig,'L');}
@@ -1819,7 +1932,7 @@ function wrap43(model,phase){
  // Read the undeformed rim on both sides of the current row.
  const original=slot===1?data.slice(275*W*4,477*W*4):null;
  for(let y=281;y<470;y++){
-   const open=smooth(t)*envelope(y,281,316,slot?402:433,slot?426:470);
+   const open=(model.waveWrapWeight??1)*smooth(t)*envelope(y,281,316,slot?402:433,slot?426:470);
    const offset=y*W*4;
    row.set(data.subarray(offset,offset+4*W));
    const index=x=>4*(mirror?863-x:x);
@@ -3146,6 +3259,54 @@ function bodyLayerWarp(name){
  };
 }
 
+// Issue #1: fixed +22.5° only. This animation deforms existing sleeve
+// triangles; all other views and the original front wave retain their paths.
+function fixedWaveView(){
+ return Math.abs(+angle.value-22.5)<.001&&Math.abs(+turnGain.value-1)<.001&&
+   !externalWaist.active&&!inspecting();
+}
+function stopFixedWave(){
+ action.type='idle';action.fixedWave=false;
+ panel.querySelector('.motionStatus').textContent='';
+ for(const b of panel.querySelectorAll('.motions button'))b.setAttribute('aria-pressed','false');
+}
+function deformFixedWave(active,t,seconds){
+ const shoulderAngle=-62*envelope(seconds,.05,.65,2.16,2.76)*DEG;
+ // The projected view needs less elbow flex: beyond ~105° the original
+ // sleeve crop folds through itself and can separate at the wrist.
+ const elbowAngle=(-86*envelope(seconds,0,.59,2.22,2.85)+
+   12*sin((seconds-.60)*TAU*1.75)*envelope(seconds,.60,.78,1.99,2.18))*DEG;
+ if(Math.abs(shoulderAngle)+Math.abs(elbowAngle)<1e-8)return;
+ const upper=active.find(m=>m.name==='upperarm_l'), lower=active.find(m=>m.name==='forearm_l');
+ const S=project(upper,[534,281],upper.progress??t),E=project(lower,[542,429],lower.progress??t);
+ const rot=(x,y,P,c,s)=>[P[0]+c*(x-P[0])-s*(y-P[1]),P[1]+s*(x-P[0])+c*(y-P[1])];
+ const sc=cos(shoulderAngle),ss=sin(shoulderAngle),ec=cos(elbowAngle),es=sin(elbowAngle);
+ const moved=new WeakSet();
+ function bend(m,phase,f){
+   if(!m||moved.has(m)||!phase)return;
+   moved.add(m);
+   m.vertices=m.vertices.map(([x,y,u,v])=>{
+     const influence=f(x,y);
+     if(!influence)return [x,y,u,v];
+     const X=x+u*phase,Y=y+v*phase,[A,B]=rot(X,Y,E,ec,es);
+     const bend=range(396,459,y);
+     const [C,D]=rot(lerp(X,A,bend),lerp(Y,B,bend),S,sc,ss);
+     return [x,y,lerp(X,C,influence)/phase-x/phase,lerp(Y,D,influence)/phase-y/phase];
+   });
+ }
+ const seam=(x,y)=>range(253,305,y);
+ bend(upper,upper.progress??t,seam);
+ bend(lower,lower.progress??t,seam);
+ if(lower.sleevePanel)lower.sleevePanel=sleeveSurface(lower,sideArt.diag,t,lower.foreground);
+ for(const hand of active.filter(m=>m.name==='hand_l'))bend(hand,hand.progress??t,()=>1);
+ const arms=active.find(m=>m.name==='arms');
+ bend(arms,arms.progress??t,(x,y)=>range(469,510,x));
+ const shoulders=active.find(m=>m.name==='shoulders');
+ for(const m of [...(arms.underlay??[]),...(shoulders.underlay??[])]){
+   if(m.source===images.motionUpperL){bend(m,m.phase??1,seam);m.waveWrapWeight=1-range(.005,.2,Math.abs(shoulderAngle)+Math.abs(elbowAngle));}
+ }
+}
+
 function draw(){
  if(!ready)return;
  turnGain.disabled=editor.open;
@@ -3161,6 +3322,7 @@ function draw(){
  const active=value>0?sideCheek63(rightFace61(hair,raw,t).map(m=>smoothBangRoot62(m,t)),t):planCheek60(hair,view,t);
  frame.data.fill(0);
  frontArms(active,view,t,value);
+ if(action.type==="wave"&&action.fixedWave&&fixedWaveView())deformFixedWave(active,t,action.waveSeconds??0);
  let cheekBand64=null;
  for(const m of active){
    if(value>0&&t>.16&&m.name==='side_hair'&&m.visible)cheekBand64=captureCheek64();
@@ -3202,6 +3364,7 @@ function draw(){
 }
 let anchor=null,taps=0,timer;
 function setAngle(a){
+ if(action.type==="wave"&&action.fixedWave)stopFixedWave();
  drag=null;angle.value=clamp(a,-45,45);
  action.type='idle';clearTimeout(timer);taps=0;draw();
 }
@@ -3236,10 +3399,11 @@ for(const name of ['',...names.filter(n=>!['torso','jacket_front2','decollete','
 }
 let lastFrameT=0,settleUntil=0;
 function playMotion(type){
-  if(+angle.value)setAngle(0);
+  const fixedWave=type==='wave'&&fixedWaveView();
+  if(+angle.value&&!fixedWave)setAngle(0);
   resetPhys();
   if(type==='idle')idleMotion.checked=true;
-  action={type,start:performance.now()/1000};
+  action={type,start:performance.now()/1000,fixedWave};
   const st=panel.querySelector('.motionStatus');
   const label=(MOTIONS.find(m=>m[0]===type)||[])[1]||type;
   if(st)st.textContent=label+' 再生中';
@@ -3249,10 +3413,22 @@ function playMotion(type){
 function animate(now){
  const t=now/1000, dt=clamp(t-(lastFrameT||t),0,0.05); lastFrameT=t;
  const rfChanged=rfTick(t,dt||1/60);
- if(bodyDrawFrame(now)){/* static rig with continuous mesh deformation */}
+ if(action.type==='wave'&&action.fixedWave&&!fixedWaveView())stopFixedWave();
+ if(action.type==='wave'&&action.fixedWave){
+   const elapsed=Math.max(0,t-action.start);
+   if(elapsed>=ACTION_DURATION.wave)stopFixedWave();
+   else action.waveSeconds=elapsed;
+   if(bodyPreviewOn())bodyUpdate(t,+angle.value);
+   draw();
+ }else if(bodyDrawFrame(now)){/* static rig with continuous mesh deformation */}
  else if(action.type==='turn'&&!inspecting()){
    const time=t-action.start, dur=ACTION_DURATION.turn;
-   if(time>dur){action.type='idle';angle.value=0;draw();}
+   if(time>dur){
+     action.type='idle';angle.value=0;
+     const st=panel.querySelector('.motionStatus');if(st)st.textContent='';
+     for(const b of panel.querySelectorAll('.motions button'))b.setAttribute('aria-pressed','false');
+     draw();
+   }
    else{angle.value=(45*sin(TAU*time/dur)).toFixed(2);if(bodyPreviewOn())bodyUpdate(t,+angle.value);draw();}
  }else if(!externalWaist.active&&!+angle.value&&!inspecting()&&(idleMotion.checked||action.type!=="idle"||t<settleUntil)){
    const time=t-action.start;
