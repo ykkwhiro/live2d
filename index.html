@@ -1,0 +1,94 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>rig46 右向き・口パーツのみ修正</title>
+
+<style>
+.live2d-motion-test {
+  display: block;
+  width: 432px;
+  height: auto;
+  max-width: 100%;
+  aspect-ratio: 3 / 4;
+  margin: 0 auto;
+  background: transparent;
+
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+
+  cursor: grab;
+  image-rendering: auto;
+
+  opacity: 1;
+  filter: none;
+  mix-blend-mode: normal;
+  isolation: isolate;
+}
+
+.live2d-motion-test.is-rotating {
+  cursor: grabbing;
+}
+
+.live2d-motion-test:focus-visible {
+  outline: 2px solid #8f9eb5;
+  outline-offset: 4px;
+}
+.rig39-tools {max-width:432px;margin:0 auto;font:14px/1.6 system-ui;color:inherit}
+.rig39-tools label {display:inline-flex;align-items:center;gap:5px;min-height:36px;cursor:pointer}
+.rig39-tools output {float:right;line-height:36px;font-variant-numeric:tabular-nums}
+.rig39-tools nav {display:flex;gap:6px;overflow-x:auto;padding:4px 0 8px;touch-action:pan-x pan-y}
+.rig39-tools button {flex:none;border:1px solid #abb4c4;background:white;color:#253044;padding:8px 12px;border-radius:20px;cursor:pointer}
+.rig39-tools button:before {content:"";display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--dot);margin-right:6px;box-shadow:0 0 0 1px white}
+.rig39-tools button[aria-pressed=true] {background:#253044;color:white;border-color:#253044}
+.rig39-tools .adjust button:before{display:none}.adjust button{padding:8px}.adjust span{width:48px}
+.motions{display:flex;flex-wrap:wrap;gap:6px;padding:6px 0}
+.motions button{border:1px solid #abb4c4;background:white;color:#253044;padding:8px 11px;border-radius:20px;cursor:pointer;font-size:14px}
+.motions button[aria-pressed=true]{background:#253044;color:white}
+</style>
+<style>
+body{display:grid;grid-template-columns:minmax(0,432px);justify-content:center;grid-template-areas:"controls" "rig";gap:10px;margin:8px;align-items:start}
+.rig39-tools{grid-area:controls;width:min(100%,432px)}.live2d-motion-test{grid-area:rig}
+</style>
+<div class="rig39-tools">
+ <output></output><strong>Live2D風リグ｜統合試作</strong>
+ <div style="display:flex;align-items:center;gap:8px;clear:both">
+ −45°<input aria-label="回転角" style="flex:1" type="range" min="-45" max="45" step=".5" value="0">+45°
+ <button type="button">正面</button></div>
+ <label><input type="checkbox">特徴点モード</label>
+ <label><input type="checkbox">領域</label>
+ <label><input type="checkbox">点名</label>
+ <label><input type="checkbox">骨格</label>
+ <label><input type="checkbox">正面の呼吸・瞬き</label>
+ <label style="display:flex;align-items:center;gap:8px">回転倍率（±22.5°時）
+ <input class="turnGain" type="range" min="1" max="1.5" step=".05" value="1" style="flex:1">
+ <span class="gainText">1.00倍</span></label>
+ <small>±45°は固定。頂点編集中は等倍。</small>
+ <label><input type="checkbox" class="coat" checked>ジャケットあり</label> <small>OFF でジャケットなし</small>
+<div class="motions" aria-label="モーション"></div>
+ <details class="faceControls"><summary>表情・視線・口パク</summary></details>
+ <style>.faceControls{margin:7px 0 10px}.faceControls summary{cursor:pointer}.face-grid{display:grid;grid-template-columns:repeat(2,minmax(130px,1fr));gap:0 6px}.face-grid label{font-size:13px}.face-grid input{min-width:0;width:60%}.faceControls [role="status"]{font-size:12px;margin-left:8px}</style>
+<label><input type="checkbox" class="phys" checked>物理揺れ（髪・リボン・裾・レース）</label> <span class="motionStatus"></span>
+ <nav style="display:none"></nav>
+ <small>左右ドラッグで変形。正面でタップ・長押しモーション。モーションは上のボタンでも再生。</small>
+ <details class="adjust"><summary>頂点キーフォーム編集</summary>
+ <div class="keys"></div>
+ <select aria-label="補正パーツ" style="font-size:16px"></select> 5角度で編集・間は自動補間
+ <canvas width="600" height="400" style="width:100%;display:block;touch-action:none;background:#edeff4"></canvas>
+ <label><input type="checkbox" class="pan">表示範囲を移動</label> キー角度で点をドラッグ（橙＝補正あり）
+ <details><summary>全体の移動・伸縮・回転</summary><div class="controls"></div></details>
+ <label>JSON読込<input class="file" type="file" accept=".json,application/json" style="max-width:65%"></label>
+ <div class="actions"><button type="button">選択部位をこの角度の初期値に戻す</button><button type="button">端末保存</button><button type="button">JSON出力</button></div>
+ <small>静止画用。誤差表は初期補正時の既存可視点のみ。新規衣装・補完は点誤差の対象外。</small></details>
+ <label><input type="checkbox" class="leftTempleSwitch" checked>左の毛束の試作を表示</label> <small>OFFで元版と比較</small>
+ <button class="key60mid" type="button">＋22.5°</button> <button class="compare58" type="button">＋45°で比較</button>
+ <details class="body-motion"><summary>上半身・揺れの試作</summary>
+ <label><input class="body-breathing" type="checkbox">呼吸</label>
+ <label><input class="body-hair" type="checkbox">髪の揺れ</label>
+ <label><input class="body-clothes" type="checkbox">衣装の揺れ</label>
+ <label><input class="body-lace" type="checkbox">レースの独立した揺れ</label>
+ <small>髪・衣装・レースの揺れは回転に追従します。各項目を個別にオン・オフできます。</small>
+ </details>
+ <div class="scores">読み込み中…</div>
+</div>
+<canvas class="live2d-motion-test" width="864" height="1152" tabindex="0" aria-label="左右ドラッグで変形"></canvas>
+<script src="./src/rig.js"></script>
