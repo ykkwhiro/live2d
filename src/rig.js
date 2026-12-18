@@ -1854,7 +1854,7 @@ function wrap43(model,phase){
  // Read the undeformed rim on both sides of the current row.
  const original=slot===1?data.slice(275*W*4,477*W*4):null;
  for(let y=281;y<470;y++){
-   const open=smooth(t)*envelope(y,281,316,slot?402:433,slot?426:470);
+   const open=(model.waveWrapWeight??1)*smooth(t)*envelope(y,281,316,slot?402:433,slot?426:470);
    const offset=y*W*4;
    row.set(data.subarray(offset,offset+4*W));
    const index=x=>4*(mirror?863-x:x);
@@ -3181,6 +3181,54 @@ function bodyLayerWarp(name){
  };
 }
 
+// Issue #1: fixed +22.5° only. This animation deforms existing sleeve
+// triangles; all other views and the original front wave retain their paths.
+function fixedWaveView(){
+ return Math.abs(+angle.value-22.5)<.001&&Math.abs(+turnGain.value-1)<.001&&
+   !externalWaist.active&&!inspecting();
+}
+function stopFixedWave(){
+ action.type='idle';action.fixedWave=false;
+ panel.querySelector('.motionStatus').textContent='';
+ for(const b of panel.querySelectorAll('.motions button'))b.setAttribute('aria-pressed','false');
+}
+function deformFixedWave(active,t,seconds){
+ const shoulderAngle=-62*envelope(seconds,.05,.65,2.16,2.76)*DEG;
+ // The projected view needs less elbow flex: beyond ~105° the original
+ // sleeve crop folds through itself and can separate at the wrist.
+ const elbowAngle=(-86*envelope(seconds,0,.59,2.22,2.85)+
+   12*sin((seconds-.60)*TAU*1.75)*envelope(seconds,.60,.78,1.99,2.18))*DEG;
+ if(Math.abs(shoulderAngle)+Math.abs(elbowAngle)<1e-8)return;
+ const upper=active.find(m=>m.name==='upperarm_l'), lower=active.find(m=>m.name==='forearm_l');
+ const S=project(upper,[534,281],upper.progress??t),E=project(lower,[542,429],lower.progress??t);
+ const rot=(x,y,P,c,s)=>[P[0]+c*(x-P[0])-s*(y-P[1]),P[1]+s*(x-P[0])+c*(y-P[1])];
+ const sc=cos(shoulderAngle),ss=sin(shoulderAngle),ec=cos(elbowAngle),es=sin(elbowAngle);
+ const moved=new WeakSet();
+ function bend(m,phase,f){
+   if(!m||moved.has(m)||!phase)return;
+   moved.add(m);
+   m.vertices=m.vertices.map(([x,y,u,v])=>{
+     const influence=f(x,y);
+     if(!influence)return [x,y,u,v];
+     const X=x+u*phase,Y=y+v*phase,[A,B]=rot(X,Y,E,ec,es);
+     const bend=range(396,459,y);
+     const [C,D]=rot(lerp(X,A,bend),lerp(Y,B,bend),S,sc,ss);
+     return [x,y,lerp(X,C,influence)/phase-x/phase,lerp(Y,D,influence)/phase-y/phase];
+   });
+ }
+ const seam=(x,y)=>range(253,305,y);
+ bend(upper,upper.progress??t,seam);
+ bend(lower,lower.progress??t,seam);
+ if(lower.sleevePanel)lower.sleevePanel=sleeveSurface(lower,sideArt.diag,t,lower.foreground);
+ for(const hand of active.filter(m=>m.name==='hand_l'))bend(hand,hand.progress??t,()=>1);
+ const arms=active.find(m=>m.name==='arms');
+ bend(arms,arms.progress??t,(x,y)=>range(469,510,x));
+ const shoulders=active.find(m=>m.name==='shoulders');
+ for(const m of [...(arms.underlay??[]),...(shoulders.underlay??[])]){
+   if(m.source===images.motionUpperL){bend(m,m.phase??1,seam);m.waveWrapWeight=1-range(.005,.2,Math.abs(shoulderAngle)+Math.abs(elbowAngle));}
+ }
+}
+
 function draw(){
  if(!ready)return;
  turnGain.disabled=editor.open;
@@ -3196,6 +3244,7 @@ function draw(){
  const active=value>0?sideCheek63(rightFace61(hair,raw,t).map(m=>smoothBangRoot62(m,t)),t):planCheek60(hair,view,t);
  frame.data.fill(0);
  frontArms(active,view,t,value);
+ if(action.type==="wave"&&action.fixedWave&&fixedWaveView())deformFixedWave(active,t,action.waveSeconds??0);
  let cheekBand64=null;
  for(const m of active){
    if(value>0&&t>.16&&m.name==='side_hair'&&m.visible)cheekBand64=captureCheek64();
@@ -3237,6 +3286,7 @@ function draw(){
 }
 let anchor=null,taps=0,timer;
 function setAngle(a){
+ if(action.type==="wave"&&action.fixedWave)stopFixedWave();
  drag=null;angle.value=clamp(a,-45,45);
  action.type='idle';clearTimeout(timer);taps=0;draw();
 }
@@ -3271,10 +3321,11 @@ for(const name of ['',...names.filter(n=>!['torso','jacket_front2','decollete','
 }
 let lastFrameT=0,settleUntil=0;
 function playMotion(type){
-  if(+angle.value)setAngle(0);
+  const fixedWave=type==='wave'&&fixedWaveView();
+  if(+angle.value&&!fixedWave)setAngle(0);
   resetPhys();
   if(type==='idle')idleMotion.checked=true;
-  action={type,start:performance.now()/1000};
+  action={type,start:performance.now()/1000,fixedWave};
   const st=panel.querySelector('.motionStatus');
   const label=(MOTIONS.find(m=>m[0]===type)||[])[1]||type;
   if(st)st.textContent=label+' 再生中';
@@ -3284,7 +3335,14 @@ function playMotion(type){
 function animate(now){
  const t=now/1000, dt=clamp(t-(lastFrameT||t),0,0.05); lastFrameT=t;
  const rfChanged=rfTick(t,dt||1/60);
- if(bodyDrawFrame(now)){/* static rig with continuous mesh deformation */}
+ if(action.type==='wave'&&action.fixedWave&&!fixedWaveView())stopFixedWave();
+ if(action.type==='wave'&&action.fixedWave){
+   const elapsed=Math.max(0,t-action.start);
+   if(elapsed>=ACTION_DURATION.wave)stopFixedWave();
+   else action.waveSeconds=elapsed;
+   if(bodyPreviewOn())bodyUpdate(t,+angle.value);
+   draw();
+ }else if(bodyDrawFrame(now)){/* static rig with continuous mesh deformation */}
  else if(action.type==='turn'&&!inspecting()){
    const time=t-action.start, dur=ACTION_DURATION.turn;
    if(time>dur){
