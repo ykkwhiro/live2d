@@ -403,8 +403,10 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
       const crouch = env(0,0.16,0.16,0.30), airU = clamp((mt-0.30)/0.55);
       const air = (mt>=0.30 && mt<=0.85) ? 4*airU*(1-airU) : 0;
       const g = env(0.18,0.42,1.35,1.85);
-      M.rootY = 8*crouch - 34*air + 6*env(0.85,1.0,1.0,1.3);
-      M.shoulderRAdd = 104*g; M.elbowRAdd = 30*g; M.shoulderLAdd = -104*g; M.elbowLAdd = -30*g;
+      M.rootY = 8*crouch - 20*air + 6*env(0.85,1.0,1.0,1.3);
+      const arcBend = 42 * sin(Math.PI*g);
+      M.shoulderRAdd = 93*g; M.elbowRAdd = 30*g + arcBend;
+      M.shoulderLAdd = -93*g; M.elbowLAdd = -30*g - arcBend;
       M.headPitch = -7*g; M.browY = -5*g; M.mouthOpen = 1.0*g; M.skirtAdd = 5*air;
     } else if (ty === 'clap') {
       const g = env(0.05,0.5,1.9,2.35), ph = mt * TAU / 0.46;
