@@ -1217,6 +1217,45 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
     }
     c.putImageData(img,left,top);
   }
+  // Morph a single outline instead of laying two synthetic fingers over
+  // the open-hand sprite. The wrist edge remains in its original position.
+  const gestureRestL=[
+    [11,21],[22,18],[33,12],
+    [40,32],[53,48],[62,60],[64,74],[71,92],[75,107],
+    [70,109],[62,100],[59,91],[59,102],[56,113],[52,113],
+    [46,103],[48,92],[45,90],[39,99],[36,99],[36,93],[39,85],
+    [32,71],[23,60],[19,47],[17,36]
+  ];
+  const gesturePeaceL=[
+    [11,21],[22,18],[33,12],
+    [39,32],[49,47],[54,59],[57,70],[67,93],[72,109],
+    [67,113],[61,106],[55,90],[48,78],[47,96],[45,115],
+    [40,116],[37,110],[39,89],[39,81],[32,82],[30,76],[31,70],
+    [29,65],[23,59],[19,47],[17,36]
+  ];
+  function gestureContour(c, pts) {
+    const mid=(a,b)=>[(a[0]+b[0])/2,(a[1]+b[1])/2];
+    const n=pts.length;
+    c.beginPath(); c.moveTo(...mid(pts[n-1],pts[0]));
+    for(let j=0;j<n;j++)c.quadraticCurveTo(...pts[j],...mid(pts[j],pts[(j+1)%n]));
+    c.closePath();
+  }
+  function drawPeaceHand(c,name,matrix,pose) {
+    const amount=pose.handPoseAmt;
+    if(name!=='hand_l'||pose.handPose!=='peace'||amount<.008)return false;
+    const im=images[name];
+    const transform=p=>p.map((value,i)=>value+(i===0?im.x:im.y));
+    const contour=gestureRestL.map((p,i)=>transform(p.map((v,k)=>lerp(v,gesturePeaceL[i][k],amount))));
+    const crease=[[35,72],[42,76],[49,72]].map(transform);
+    c.save(); c.setTransform(...matrix);
+    gestureContour(c,contour);
+    const x=contour[0],y=contour[2],f=c.createLinearGradient(x[0],x[1],y[0],y[1]);
+    for(const [w,col] of [[0,'#d5a19a'],[.24,'#fae0ca'],[.65,'#ffe8d5'],[1,'#e3aa9d']])f.addColorStop(w,col);
+    c.fillStyle=f;c.fill();c.strokeStyle='#754d53';c.lineWidth=1.35;c.stroke();
+    c.beginPath();c.moveTo(...crease[0]);c.quadraticCurveTo(...crease[1],...crease[2]);
+    c.strokeStyle='#a36a69';c.lineWidth=1.5;c.stroke();c.restore();
+    return true;
+  }
   function renderFront(pose) {
     
 
@@ -1274,11 +1313,11 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
       } else {
         if(name==='hand_r' && pose.handPose==='guts_fist' && pose.handPoseAmt>.03)
           drawGutsFist(c,matrices[name],pose.handPoseAmt);
-        else drawPart(c, name, matrices[name]);
+        else if(!drawPeaceHand(c,name,matrices[name],pose))drawPart(c, name, matrices[name]);
       }
     }
     if(pose.clapArms){finishClapElbow(c,pose,rig,'R');finishClapElbow(c,pose,rig,'L');}
-    drawHandPose(c, pose, rig);
+    if(pose.handPose!=='peace')drawHandPose(c, pose, rig);
 }
   function skeleton(view) {
     function point(part, label) {
