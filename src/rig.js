@@ -207,25 +207,9 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
       y: m[1] * p.x + m[3] * p.y + m[5]
     };
   }
-  const ACTION_DURATION = {
-    jump: 1.5, wave: 2.85, bow: 2.05, kick: 2.12,
-    idle: 4.0, talk: 4.0, nod: 1.8, tilt: 2.4, laugh: 2.2,
-    surprise: 1.9, clap: 2.4, guts: 2.0, peace: 2.4, heart: 2.6,
-    turn: 3.2, dance: 4.8, walk: 3.2
-  };
-  const MOTIONS = [
-    ['idle','通常待機・呼吸'],['talk','会話の揺れ'],['nod','うなずき'],
-    ['tilt','首かしげ'],['wave','挨拶・手振り'],['bow','お辞儀'],
-    ['laugh','笑う'],['surprise','驚いて跳ねる'],['clap','拍手'],
-    ['guts','ガッツポーズ'],['peace','ピース'],['heart','ハート'],
-    ['turn','全身ターン'],['dance','ダンス'],['walk','歩行'],
-    ['jump','ジャンプ'],['kick','回し蹴り']
-  ];
-
-  let action = {
-    type: 'idle',
-    start: -100
-  };
+  // 方針: 自作モーション（手続きキーフレーム）は削除済み。
+  // モーションのデバッグはVRMAで行う（src/vrma-debug.mjs、PLAN.md参照）。
+  // ここに残るのは待機（呼吸・瞬き）のポーズだけ。
   function getBreath(t) {
     const phase = t * TAU / CONFIG.breathPeriod;
 
@@ -263,29 +247,6 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
       smooth((p - 0.09) / 0.095);
   }
 
-  function getJump(t) {
-    const u = (t - 0.31) / 0.52;
-
-    const air =
-      u >= 0 && u <= 1
-        ? 4 * u * (1 - u)
-        : 0;
-
-    const crouch =
-      envelope(t, 0, 0.18, 0.18, 0.31) +
-      envelope(t, 0.83, 0.98, 0.98, 1.25);
-
-    return {
-      air,
-      crouch,
-
-      y: -25 * air,
-
-      bounce:
-        spring(t, 0.20) +
-        0.85 * spring(t, 0.83)
-    };
-  }
 
   /*
    * ============================================================
@@ -293,258 +254,26 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
    * ============================================================
    */
 
-  function createPose(t, state) {
-    const jt = state.type === 'jump' ? state.time : -1;
-    const wt = state.type === 'wave' ? state.time : -1;
-    const bt = state.type === 'bow' ? state.time : -1;
-    const kt = state.type === 'kick' ? state.time : -1;
-
-    const jump = getJump(jt);
+  // 待機ポーズのみ（呼吸・瞬き・緩い揺れ）。モーションはVRMA入力で受ける。
+  function createPose(t) {
     const breath = getBreath(t);
-
-    const waveShoulder =
-      envelope(wt, 0.05, 0.65, 2.16, 2.76);
-
-    const waveElbow =
-      envelope(wt, 0, 0.59, 2.22, 2.85);
-
-    const waveSwing =
-      envelope(wt, 0.60, 0.78, 1.99, 2.18);
-
-    const bow =
-      envelope(bt, 0.12, 0.78, 1.17, 1.85);
-
-    const bowClose =
-      envelope(bt, 0.14, 0.40, 1.30, 1.65);
-
-    const kick =
-      envelope(kt, 0, 0.38, 1.66, 2.03);
-
-    const kickLift =
-      envelope(kt, 0.23, 0.68, 1.38, 1.84);
-
-    const kickExtend =
-      envelope(kt, 0.72, 1.02, 1.12, 1.45);
-
-    const kickArm =
-      envelope(kt, 0.13, 0.61, 1.39, 1.95);
-
-    const kickHip = keyframes(kt, [
-      [0, 0],
-      [0.22, 0],
-      [0.54, 14],
-      [0.72, 29],
-      [0.90, 49],
-      [1.05, 65],
-      [1.13, 63],
-      [1.35, 39],
-      [1.56, 17],
-      [1.83, 0],
-      [2.12, 0]
-    ]);
-
-    const kickKnee = keyframes(kt, [
-      [0, 0],
-      [0.23, 8],
-      [0.52, 54],
-      [0.69, 74],
-      [0.82, 58],
-      [1.03, 13],
-      [1.13, 12],
-      [1.38, 62],
-      [1.54, 52],
-      [1.82, 8],
-      [1.98, 0]
-    ]);
-
-    const kickYaw = keyframes(kt, [
-      [0, 0],
-      [0.34, -8],
-      [0.60, -12],
-      [0.92, 12],
-      [1.08, 27],
-      [1.30, 13],
-      [1.60, -3],
-      [1.97, 0]
-    ]);
-
     const slow = sin(t * 1.13);
-    // --- 第45版モーション (手続きキーフレーム) ---
-    const mt = state.time, ty = state.type;
-    const env = (a,b,c,d) => envelope(mt,a,b,c,d);
-    const M = {rootY:0, headPitch:0, headX:0, headY:0, mouthOpen:0, browY:0,
-      legSwingR:0, legSwingL:0, walkWeight:0, walkLiftR:0, walkLiftL:0, armFront:0, handPose:'', handPoseAmt:0,
-      torsoAdd:0, waistAdd:0, headAdd:0, shoulderRAdd:0, elbowRAdd:0,
-      shoulderLAdd:0, elbowLAdd:0, wristRAdd:0, wristLAdd:0, skirtAdd:0,
-      eyeMul:1, bowAdd:0, rootXAdd:0};
-    if (ty === 'talk') {
-      const g = env(0,0.4,3.5,4.0), ph = mt * TAU / 1.6;
-      M.torsoAdd = 1.6 * sin(ph) * g; M.headAdd = 2.2 * sin(ph - 0.7) * g;
-      M.headPitch = 2.5 * sin(mt * TAU / 0.8) * g;
-      M.shoulderRAdd = 10 * sin(ph + 1.2) * g; M.elbowRAdd = -34 * (0.5+0.5*sin(ph+1.2)) * g;
-      M.shoulderLAdd = -9 * sin(ph - 0.4) * g; M.elbowLAdd = 28 * (0.5+0.5*sin(ph-0.4)) * g;
-      M.mouthOpen = 0.55 * (0.5+0.5*sin(mt * TAU / 0.42)) * g; M.armFront = g;
-      M.rootXAdd = 4 * sin(ph) * g;
-    } else if (ty === 'nod') {
-      const n = env(0.1,0.35,1.45,1.75) * (0.5 - 0.5*cos(mt * TAU / 0.62));
-      M.headPitch = 11 * n; M.headY = 5 * n; M.bowAdd = 0.10 * n; M.eyeMul = 1 - 0.25*n;
-    } else if (ty === 'tilt') {
-      const g = env(0.1,0.7,1.7,2.3);
-      M.headAdd = 13 * g; M.torsoAdd = -2.4 * g; M.headX = 7 * g;
-      M.shoulderRAdd = 5 * g; M.shoulderLAdd = -5 * g; M.eyeMul = 1 - 0.15*g;
-    } else if (ty === 'laugh') {
-      const g = env(0.05,0.4,1.7,2.15), ph = mt * TAU / 0.34;
-      M.bowAdd = 0.30 * g * (0.65 + 0.35*sin(ph));
-      M.headPitch = -6 * g + 2.5 * sin(ph) * g;
-      M.rootY = -3.5 * Math.abs(sin(ph/2)) * g;
-      M.shoulderRAdd = 6*g; M.elbowRAdd = -38*g; M.shoulderLAdd = -6*g; M.elbowLAdd = 38*g;
-      M.armFront = g; M.eyeMul = 1 - 0.88*g; M.mouthOpen = 0.9*g; M.browY = -2*g;
-    } else if (ty === 'surprise') {
-      const crouch = env(0,0.16,0.16,0.30), airU = clamp((mt-0.30)/0.55);
-      const air = (mt>=0.30 && mt<=0.85) ? 4*airU*(1-airU) : 0;
-      const g = env(0.18,0.42,1.35,1.85);
-      M.rootY = 8*crouch - 34*air + 6*env(0.85,1.0,1.0,1.3);
-      M.shoulderRAdd = 104*g; M.elbowRAdd = 30*g; M.shoulderLAdd = -104*g; M.elbowLAdd = -30*g;
-      M.headPitch = -7*g; M.browY = -5*g; M.mouthOpen = 1.0*g; M.skirtAdd = 5*air;
-    } else if (ty === 'clap') {
-      const g = env(0.05,0.5,1.9,2.35), ph = mt * TAU / 0.46;
-      const meet = 0.5 + 0.5*sin(ph);
-      M.shoulderRAdd = 42*g; M.elbowRAdd = -(118 + 22*meet)*g;
-      M.shoulderLAdd = -42*g; M.elbowLAdd = (118 + 22*meet)*g;
-      M.armFront = g; M.headAdd = 2.5*sin(ph/2)*g; M.rootY = -2.5*Math.abs(sin(ph/2))*g;
-      M.eyeMul = 1 - 0.55*g; M.mouthOpen = 0.5*g;
-    } else if (ty === 'guts') {
-      const g = env(0.05,0.45,1.55,1.95);
-      const pump = g * (1 + 0.10*sin(mt*TAU/0.5)*env(0.45,0.7,1.3,1.55));
-      M.shoulderRAdd = 52*pump; M.elbowRAdd = 118*pump;
-      M.shoulderLAdd = -14*g; M.elbowLAdd = 30*g;
-      M.torsoAdd = 2.5*g; M.headAdd = -3*g; M.rootY = -4*g; M.mouthOpen = 0.7*g; M.browY = 2*g;
-      M.handPose = ''; M.handPoseAmt = 0; // 握りこぶし素材なし
-    } else if (ty === 'peace') {
-      const g = env(0.05,0.55,1.9,2.35);
-      M.shoulderLAdd = -34*g; M.elbowLAdd = -132*g; M.wristLAdd = 10*g;
-      M.shoulderRAdd = 10*g; M.elbowRAdd = -24*g;
-      M.headAdd = 7*g; M.torsoAdd = -1.8*g; M.eyeMul = 1 - 0.75*g; M.mouthOpen = 0.55*g;
-      M.handPose = 'peace'; M.handPoseAmt = env(0.35,0.7,1.85,2.2); M.armFront = g;
-    } else if (ty === 'heart') {
-      const g = env(0.05,0.7,2.05,2.55);
-      M.shoulderRAdd = 26*g; M.elbowRAdd = -128*g; M.armFront = g;
-      M.shoulderLAdd = -26*g; M.elbowLAdd = 128*g;
-      M.headAdd = 3*sin(mt*TAU/1.3)*g; M.eyeMul = 1 - 0.8*g; M.mouthOpen = 0.6*g;
-      M.rootY = -3*Math.abs(sin(mt*TAU/1.3))*g;
-      M.handPose = 'heart'; M.handPoseAmt = env(0.5,0.9,2.0,2.4);
-    } else if (ty === 'dance') {
-      const g = env(0,0.4,4.3,4.8), ph = mt * TAU / 0.8;
-      M.rootXAdd = 13*sin(ph)*g; M.rootY = -7*Math.abs(sin(ph))*g;
-      M.torsoAdd = 5.5*sin(ph)*g; M.waistAdd = 3.5*sin(ph-0.5)*g;
-      M.headAdd = 6*sin(ph-0.9)*g; M.skirtAdd = 9*sin(ph-1.1)*g;
-      M.shoulderRAdd = (36+30*sin(ph))*g; M.elbowRAdd = (30+24*sin(ph+1))*g;
-      M.shoulderLAdd = (-36+30*sin(ph))*g; M.elbowLAdd = (-30+24*sin(ph+1))*g;
-      M.legSwingR = 9*sin(ph)*g; M.legSwingL = -9*sin(ph)*g;
-      M.eyeMul = 1 - 0.5*g; M.mouthOpen = 0.45*g;
-    } else if (ty === 'walk') {
-      const g = env(0,0.4,2.8,3.2), ph = mt * TAU / 0.72;
-      // One planted foot remains on the ground while the other swings.
-      // Each swing is separated by a brief double-support phase.
-      const cycle = mt / 0.72, swing = phase => {
-        const u = phase - Math.floor(phase);
-        return envelope(u, 0.03, 0.21, 0.25, 0.47);
-      };
-      M.walkWeight = g;
-      M.walkLiftR = swing(cycle) * g;
-      M.walkLiftL = swing(cycle + 0.5) * g;
-      M.armFront = g;
-      M.shoulderRAdd = -11*sin(ph)*g; M.shoulderLAdd = 11*sin(ph)*g;
-      M.elbowRAdd = -8*g; M.elbowLAdd = 8*g;
-      M.rootY = -4.5*Math.abs(cos(ph))*g; M.torsoAdd = 2.2*sin(ph)*g;
-      M.waistAdd = -2.8*sin(ph)*g; M.headAdd = -1.6*sin(ph)*g; M.skirtAdd = 4*sin(ph-0.8)*g;
-    }
-
+    const zeroJump = {air:0, crouch:0, y:0, bounce:0};
     return {
-      t,
-      breath,
-      jump,
-      bow: bow + M.bowAdd,
-      kick,
-      kickLift,
-      kickExtend,
-      kickHip,
-      kickKnee,
-      kickYaw,
-
-      wave: Math.max(waveShoulder, waveElbow),
-
-      eyeOpen: Math.min(
-        getBlink(t),
-        1 - 0.945 * bowClose
-      ) * M.eyeMul,
-
-      rootX: 30 * kick + M.rootXAdd,
-      rootY: jump.y + 7 * jump.crouch + M.rootY,
-      headPitch: M.headPitch, headX: M.headX, headY: M.headY,
-      mouthOpen: M.mouthOpen, browY: M.browY,
-      legSwingR: M.legSwingR, legSwingL: M.legSwingL,
-      walkWeight: M.walkWeight, walkLiftR: M.walkLiftR, walkLiftL: M.walkLiftL,
-      armFront: M.armFront, handPose: M.handPose, handPoseAmt: M.handPoseAmt,
-
-      torso:
-        0.23 * slow -
-        10 * kickLift +
-        0.42 * waveShoulder + M.torsoAdd,
-
-      waist:
-        0.045 * slow -
-        2.6 * kickLift + M.waistAdd,
-
-      head:
-        0.42 * sin(t * 1.13 - 0.82) -
-        1.4 * waveShoulder +
-        4 * kickLift + M.headAdd,
-
-      hair:
-        0.16 * sin(t * 1.13 - 1.05) +
-        0.55 * jump.bounce -
-        1.8 * kickLift,
-
-      ribbon:
-        0.2 * breath +
-        0.8 * jump.bounce -
-        2.2 * kickLift,
-
-      skirt:
-        0.1 * slow +
-        0.42 * jump.bounce +
-        7 * kickLift + M.skirtAdd,
-
-      shoulderR:
-        0.30 * breath +
-        3.2 * jump.air -
-        3 * bow +
-        17 * kickArm +
-        10 * kickExtend + M.shoulderRAdd,
-
-      elbowR:
-        0.26 * breath +
-        4 * jump.air -
-        1.2 * bow +
-        19 * kickArm + M.elbowRAdd,
-
-      shoulderL:
-        -0.30 * breath -
-        3.2 * jump.air +
-        3 * bow -
-        62 * waveShoulder -
-        25 * kickArm + M.shoulderLAdd,
-
-      elbowL:
-        -0.26 * breath -
-        4 * jump.air +
-        1.2 * bow -
-        97 * waveElbow +
-        17 * sin((wt - 0.60) * TAU * 1.75) *
-        waveSwing -
-        29 * kickArm + M.elbowLAdd,
-      wristR: M.wristRAdd, wristL: M.wristLAdd
+      t, breath, jump: zeroJump, bow: 0,
+      kick: 0, kickLift: 0, kickExtend: 0, kickHip: 0, kickKnee: 0, kickYaw: 0,
+      wave: 0, eyeOpen: getBlink(t),
+      rootX: 0, rootY: 0, headPitch: 0, headX: 0, headY: 0,
+      mouthOpen: 0, browY: 0,
+      legSwingR: 0, legSwingL: 0, walkWeight: 0, walkLiftR: 0, walkLiftL: 0,
+      armFront: 0, handPose: '', handPoseAmt: 0,
+      torso: 0.23 * slow, waist: 0.045 * slow,
+      head: 0.42 * sin(t * 1.13 - 0.82),
+      hair: 0.16 * sin(t * 1.13 - 1.05), ribbon: 0.2 * breath,
+      skirt: 0.1 * slow,
+      shoulderR: 0.30 * breath, elbowR: 0.26 * breath,
+      shoulderL: -0.30 * breath, elbowL: -0.26 * breath,
+      wristR: 0, wristL: 0
     };
   }
 
@@ -593,25 +322,7 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
     pose.phys = {}; for (const n in PHYS) pose.phys[n] = physOn ? physState[n].x : 0;
     return pose;
   }
-  function lerpPose(a, b, f) {
-    if (f >= 1) return b; if (f <= 0) return a;
-    const out = {...b};
-    for (const k in b) if (typeof b[k] === 'number' && typeof a[k] === 'number')
-      out[k] = lerp(a[k], b[k], f);
-    out.jump = {...b.jump};
-    for (const k in b.jump) if (typeof b.jump[k] === 'number')
-      out.jump[k] = lerp(a.jump[k]||0, b.jump[k], f);
-    out.handPoseAmt = (b.handPoseAmt||0) * f;
-    return out;
-  }
-  function poseAt(t, type, time) {
-    const dur = ACTION_DURATION[type] || 2;
-    const raw = createPose(t, {type, time});
-    if (type === 'idle') return raw;
-    const base = createPose(t, {type:'idle', time:-1});
-    const blend = smooth(clamp(Math.min(time/0.28, (dur-time)/0.34, 1)));
-    return lerpPose(base, raw, blend);
-  }
+  function poseAt(t) { return createPose(t); }
 
   function buildFrontRig(p) {
     const rig = Object.create(null);
@@ -922,61 +633,11 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
    * 正面描画順
    */
 
-  function getDrawOrder(pose) {
-    const order = ['back_hair'];
-
-    if (pose.kickLift > 0.01) {
-      order.push('leg_l', 'leg_r');
-    } else {
-      order.push('leg_r', 'leg_l');
-    }
-
-    order.push(
-      'skirt_lace',
-
-      'upperarm_r',
-      'hand_r',
-      'forearm_r',
-
-      'upperarm_l'
-    );
-
-    const waveFront = pose.wave > 0.12 || (pose.armFront || 0) > 0.12;
-    const bothFront = (pose.armFront || 0) > 0.12;
-    if (bothFront) {
-      const i = order.indexOf('hand_r');
-      order.splice(i, 2); // hand_r, forearm_r を後段へ
-    }
-    if (!waveFront) {
-      order.push('hand_l', 'forearm_l');
-    }
-
-    order.push(
-      'neck',
-      'decollete',
-      'torso',
-      'skirt_front',
-      'jacket_front2',
-      'ribbon'
-    );
-
-    if (waveFront) {
-      if (bothFront) order.push('hand_r', 'forearm_r');
-      order.push('hand_l', 'forearm_l');
-    }
-
-    order.push(
-      'face',
-      'mouth',
-      'eyes',
-      'brows',
-      'side_hair',
-      'front_hair',
-      'braid',
-      'beret'
-    );
-
-    return order;
+  function getDrawOrder() {
+    return ['back_hair','leg_r','leg_l','skirt_lace',
+      'upperarm_r','hand_r','forearm_r','upperarm_l','hand_l','forearm_l',
+      'neck','decollete','torso','skirt_front','jacket_front2','ribbon',
+      'face','mouth','eyes','brows','side_hair','front_hair','braid','beret'];
   }
   function drawPart(c, name, matrix, clip = null) {
     const original = images[name];
@@ -1000,92 +661,8 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
     c.restore();
   }
 
-  // Keep the cropped shoe rigid. Bend/foreshorten only the leg above the boot,
-  // mapping the source textures with adjoining horizontal bands and a locked
-  // stance endpoint. The hip stays attached to the moving waist under the skirt.
-  function drawWalkLeg(c, name, pose, rig) {
-    const image = images[name];
-    const side = name === 'leg_r' ? 'R' : 'L';
-    const joint = JOINT['hip' + side], hip = transformPoint(rig.waist, joint);
-    const lift = pose['walkLift' + side], w = pose.walkWeight;
-    const first = image.y, end = image.y + image.img.height, cuff = 998;
-    // Boot rests at the original ground height. It rises as a whole on swing.
-    const dxFoot = (side === 'R' ? 1 : -1) * 9 * lift, dyFoot = -42 * lift;
-    const hipDx = hip.x - joint.x, hipDy = hip.y - joint.y;
-    const legMap = y => {
-      const u = clamp((y - joint.y) / (cuff - joint.y));
-      const blend = smooth(u), knee = 4*u*(1-u) * lift;
-      return [
-        lerp(hipDx, dxFoot, blend) + (side === 'R' ? -1 : 1) * 11 * knee,
-        lerp(hipDy, dyFoot, u) - 11 * knee
-      ];
-    };
-    const nodes = [first, Math.max(first, joint.y)];
-    for (let y = joint.y + 16; y < cuff; y += 16) nodes.push(y);
-    nodes.push(cuff, end);
-    for (let i = 1; i < nodes.length; i++) {
-      const a = nodes[i-1], b = nodes[i];
-      if (a >= b) continue;
-      const A = legMap(a), B = legMap(b);
-      // Match the idle stance at activation boundaries, where the legacy waist
-      // tilt still contributes its very small rest transform.
-      for (const [y, D] of [[a,A],[b,B]]) {
-        const old = transformPoint(rig.waist,{x:joint.x,y});
-        D[0] = lerp(old.x - joint.x, D[0], w);
-        D[1] = lerp(old.y - y, D[1], w);
-      }
-      const dx = (B[0] - A[0]) / (b - a), dy = (B[1] - A[1]) / (b - a);
-      c.save();
-      c.setTransform(1, 0, dx, 1+dy, A[0]-a*dx, A[1]-a*dy);
-      c.drawImage(image.img, 0, a-first, image.img.width, b-a,
-        image.x, a, image.img.width, b-a);
-      c.restore();
-    }
-  }
-
   const armLayers={upperarm_r:true,upperarm_l:true,forearm_r:true,forearm_l:true};
   let lastRig=null,lastPose=null,lastMatrices=null;
-  // ピース/ハートの指は手ラスタに手続き描画で重ねる (指リグではない)
-  function drawHandPose(c, pose, rig) {
-    const amt = pose.handPoseAmt || 0;
-    if (!pose.handPose || amt <= 0.02) return;
-    c.save(); c.globalAlpha = clamp(amt); c.lineCap = 'round'; c.lineJoin = 'round';
-    const skin = '#fde5d8', line = '#683b42';
-    const finger = (x,y,ang,len,w) => {
-      const ex = x + sin(ang)*len, ey = y - cos(ang)*len;
-      for (const [col,ww] of [[line,w+3.5],[skin,w]]) {
-        c.strokeStyle = col; c.lineWidth = ww;
-        c.beginPath(); c.moveTo(x,y); c.lineTo(ex,ey); c.stroke();
-      }
-      return [ex,ey];
-    };
-    if (pose.handPose === 'peace') {
-      const f = transformPoint(rig.handL, JOINT.fingerL);
-      const wpt = transformPoint(rig.handL, JOINT.wristL);
-      const base = Math.atan2(f.x-wpt.x, -(f.y-wpt.y));
-      finger(f.x-6, f.y+8, base-0.30, 52, 12);
-      finger(f.x+8, f.y+8, base+0.30, 52, 12);
-      c.fillStyle = skin; c.strokeStyle = line; c.lineWidth = 2.5;
-      c.beginPath(); c.ellipse(f.x+1, f.y+16, 17, 13, base, 0, TAU); c.fill(); c.stroke();
-    } else if (pose.handPose === 'fist') {
-      const f = transformPoint(rig.handR, JOINT.fingerR);
-      c.fillStyle = skin; c.strokeStyle = line; c.lineWidth = 3;
-      c.beginPath(); c.ellipse(f.x, f.y+30, 20, 27, 0.2, 0, TAU); c.fill(); c.stroke();
-      c.beginPath(); c.moveTo(f.x-14,f.y+18); c.quadraticCurveTo(f.x,f.y+26,f.x+14,f.y+16); c.stroke();
-    } else if (pose.handPose === 'heart') {
-      const fr = transformPoint(rig.handR, JOINT.fingerR);
-      const fl = transformPoint(rig.handL, JOINT.fingerL);
-      const cx = (fr.x+fl.x)/2, cy = Math.min(fr.y,fl.y) - 6;
-      for (const [col,w] of [[line,16],[skin,12.5]]) {
-        c.strokeStyle = col; c.lineWidth = w;
-        c.beginPath(); c.moveTo(fr.x,fr.y);
-        c.quadraticCurveTo(fr.x-4, cy-58, cx, cy-26); c.stroke();
-        c.beginPath(); c.moveTo(fl.x,fl.y);
-        c.quadraticCurveTo(fl.x+4, cy-58, cx, cy-26); c.stroke();
-      }
-    }
-    c.restore();
-  }
   function renderFront(pose) {
     
 
@@ -1093,7 +670,7 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
 
     const rig = buildFrontRig(pose);
     const matrices = getPartMatrices(pose, rig);
-    const order = getDrawOrder(pose);
+    const order = getDrawOrder();
     order.splice(order.indexOf('decollete'),2,'shoulders');
     order.splice(order.indexOf('jacket_front2'),2,'shirtcollar_ribbon',...(coat.checked?['lapels']:[]));
 
@@ -1101,10 +678,6 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
     lastRig = rig; lastPose = pose; lastMatrices = matrices;
 
     for (const name of order) {
-      if (pose.walkWeight > 0.001 && (name === 'leg_l' || name === 'leg_r')) {
-        drawWalkLeg(c, name, pose, rig);
-        continue;
-      }
       const pair=armLayers[name];
       if(pair){
         const side=name.at(-1),prefix=coat.checked?'joint_':'joint_bare_';
@@ -1116,35 +689,8 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
         drawPart(c,prefix+name,matrices[name]);
         continue;
       }
-      if (
-        name === 'leg_r' &&
-        pose.kickLift >= 0.0001
-      ) {
-        drawPart(
-          c,
-          'leg_r',
-          rig.footR,
-          [0, 1001, W, H - 1001]
-        );
-
-        drawPart(
-          c,
-          'leg_r',
-          rig.shinR,
-          [0, 796, W, 211]
-        );
-
-        drawPart(
-          c,
-          'leg_r',
-          rig.thighR,
-          [0, 0, W, 802]
-        );
-      } else {
-        drawPart(c, name, matrices[name]);
-      }
+      drawPart(c, name, matrices[name]);
     }
-    drawHandPose(c, pose, rig);
 }
   function skeleton(view) {
     function point(part, label) {
@@ -3057,7 +2603,7 @@ function bodyOutput(frame){
 }
 let bodyWarpBuffer=null;
 function bodyDrawFrame(now){
- if(!bodyPreviewOn()||!ready||action.type!=='idle')return false;
+ if(!bodyPreviewOn()||!ready)return false;
  const b=bodyAnimation;
  if(b.renderedAt!=null&&now-b.renderedAt<1000/24)return true;
  b.renderedAt=now;
@@ -3125,48 +2671,6 @@ function bodyLayerWarp(name){
  };
 }
 
-// Angle and motion share the already-resolved head surface. Rotate that
-// surface as one (hat, hair and features), taper the displacement into the
-// stationary collar, and retain the same UV/sample on both sides of a seam.
-function fixedTiltView(){
- return [22.5,-22.5,45,-45].some(a=>Math.abs(+angle.value-a)<.001)&&Math.abs(+turnGain.value-1)<.001&&
-   !externalWaist.active&&!inspecting();
-}
-function finishFixedTilt(){
- action.type='idle';action.fixedTilt=false;action.tiltAmount=0;
- panel.querySelector('.motionStatus').textContent='';
- for(const b of panel.querySelectorAll('.motions button'))b.setAttribute('aria-pressed','false');
-}
-function fixedTiltAmount(){
- return action.type==='tilt'&&action.fixedTilt&&fixedTiltView()?(action.tiltAmount||0):0;
-}
-let tiltWarpBuffer=null;
-function projectFixedTilt(source,amount,pivot){
- const out=(tiltWarpBuffer??=new ImageData(W,H)),dst=out.data,src=source.data;
- dst.set(src);
- const ax=pivot[0],ay=pivot[1],r=13*DEG*amount,c=cos(r),s=sin(r),tx=7*amount;
- for(let y=6;y<281;y++)for(let x=120;x<750;x++){
-   let qx=x,qy=y;
-   for(let q=0;q<8;q++){
-     const dx=clamp(qx-ax,-108,108),dy=qy-ay;
-     const mix=envelope(qx,128,300,567,738)*(1-range(224,280,qy));
-     qx=x-mix*((c-1)*dx-s*dy+tx);
-     qy=y-mix*(s*dx+(c-1)*dy);
-   }
-   if(qx===x&&qy===y)continue;
-   const X=Math.floor(qx),Y=Math.floor(qy),f=qx-X,g=qy-Y,o=4*(y*W+x);
-   if(X<0||Y<0||X>=W-1||Y>=H-1){dst[o]=dst[o+1]=dst[o+2]=dst[o+3]=0;continue;}
-   const a=4*(Y*W+X),b=a+W*4;
-   const p0=(1-f)*(1-g)*src[a+3],p1=f*(1-g)*src[a+7];
-   const p2=(1-f)*g*src[b+3],p3=f*g*src[b+7];
-   const alpha=p0+p1+p2+p3;
-   dst[o+3]=alpha;
-   if(alpha>0)for(let i=0;i<3;i++)dst[o+i]=(p0*src[a+i]+p1*src[a+4+i]+p2*src[b+i]+p3*src[b+4+i])/alpha;
-   else dst[o]=dst[o+1]=dst[o+2]=0;
- }
- return out;
-}
-
 function draw(){
  if(!ready)return;
  turnGain.disabled=editor.open;
@@ -3189,10 +2693,7 @@ function draw(){
    if(cheekBand64&&m.name==='front_hair'&&m.visible)resolveCheekEdge64(t,cheekBand64);
  }
  finishArms(t);
- const tilt=fixedTiltAmount();
- const neck=tilt?active.find(m=>m.name==='neck'):null;
- const projected=neck?projectFixedTilt(frame,tilt,project(neck,[432,247],neck.progress??t)):frame;
- ctx.putImageData(bodyOutput(projected),0,0);
+ ctx.putImageData(bodyOutput(frame),0,0);
  ctx.save();
  for(const m of active){
    const progress=m.progress??t;
@@ -3224,11 +2725,9 @@ function draw(){
  }
  ctx.restore();syncEditor(value,active,t);
 }
-let anchor=null,taps=0,timer;
+let anchor=null;
 function setAngle(a){
- if(action.type==='tilt'&&action.fixedTilt)finishFixedTilt();
- drag=null;angle.value=clamp(a,-45,45);
- action.type='idle';clearTimeout(timer);taps=0;draw();
+ drag=null;angle.value=clamp(a,-45,45);draw();
 }
 canvas.addEventListener('pointerdown',e=>{
  anchor={x:e.clientX,a:+angle.value,time:performance.now(),drag:false};canvas.setPointerCapture(e.pointerId);
@@ -3240,16 +2739,7 @@ canvas.addEventListener('pointermove',e=>{
  if(anchor.drag)setAngle(anchor.a+dx*.5);
 });
 canvas.addEventListener('pointercancel',()=>anchor=null);
-canvas.addEventListener('pointerup',()=>{
- const a=anchor;anchor=null;
- if(!a||a.drag||inspecting()||+angle.value)return;
- taps++;clearTimeout(timer);
- const held=performance.now()-a.time>550;
- timer=setTimeout(()=>{
-   if(!inspecting()&&!+angle.value)action={type:held?'kick':taps===1?'jump':taps===2?'wave':'bow',start:performance.now()/1000};
-   taps=0;
- },held?0:350);
-});
+canvas.addEventListener('pointerup',()=>{anchor=null;});
 angle.oninput=()=>setAngle(+angle.value);
 panel.querySelector('button').onclick=()=>setAngle(0);
 for(const el of [mode,regions,labels,bones,idleMotion])el.onchange=draw;
@@ -3259,62 +2749,22 @@ for(const name of ['',...names.filter(n=>!['torso','jacket_front2','decollete','
  btn.onclick=()=>{selected=name;for(const b of nav.children)b.setAttribute('aria-pressed',b===btn);draw()};
  nav.append(btn);
 }
-let lastFrameT=0,settleUntil=0;
-function playMotion(type){
-  const fixedTilt=type==='tilt'&&fixedTiltView();
-  if(+angle.value&&!fixedTilt)setAngle(0);
-  resetPhys();
-  if(type==='idle')idleMotion.checked=true;
-  action={type,start:performance.now()/1000,fixedTilt};
-  const st=panel.querySelector('.motionStatus');
-  const label=(MOTIONS.find(m=>m[0]===type)||[])[1]||type;
-  if(st)st.textContent=label+' 再生中';
-  for(const b of panel.querySelectorAll('.motions button'))
-    b.setAttribute('aria-pressed',String(b.dataset.motion===type));
-}
+let lastFrameT=0;
 function animate(now){
  const t=now/1000, dt=clamp(t-(lastFrameT||t),0,0.05); lastFrameT=t;
  const rfChanged=rfTick(t,dt||1/60);
- if(action.type==='tilt'&&action.fixedTilt){
-   const elapsed=Math.max(0,t-action.start);
-   if(!fixedTiltView()||elapsed>=ACTION_DURATION.tilt)finishFixedTilt();
-   else{
-     const blend=smooth(clamp(Math.min(elapsed/.28,(ACTION_DURATION.tilt-elapsed)/.34,1)));
-     action.tiltAmount=envelope(elapsed,.1,.7,1.7,2.3)*blend;
-   }
-   if(bodyPreviewOn())bodyUpdate(t,+angle.value);
-   draw();requestAnimationFrame(animate);return;
- }
- if(bodyDrawFrame(now)){/* static rig with continuous mesh deformation */}
- else if(action.type==='turn'&&!inspecting()){
-   const time=t-action.start, dur=ACTION_DURATION.turn;
-   if(time>dur){action.type='idle';angle.value=0;draw();}
-   else{angle.value=(45*sin(TAU*time/dur)).toFixed(2);if(bodyPreviewOn())bodyUpdate(t,+angle.value);draw();}
- }else if(!externalWaist.active&&!+angle.value&&!inspecting()&&(idleMotion.checked||action.type!=="idle"||t<settleUntil)){
-   const time=t-action.start;
-   if(action.type!=="idle"&&time>ACTION_DURATION[action.type]){
-     action.type='idle'; settleUntil=t+1.4;
-     const st=panel.querySelector('.motionStatus'); if(st)st.textContent='';
-     for(const b of panel.querySelectorAll('.motions button'))b.setAttribute('aria-pressed','false');
-   }
+ if(bodyDrawFrame(now)){/* breathing / sway on the turn mesh */}
+ else if(!externalWaist.active&&!+angle.value&&!inspecting()&&idleMotion.checked){
    ctx.clearRect(0,0,W,H);
-   if(action.type==="idle"&&!idleMotion.checked&&t>=settleUntil)draw();
-   else renderFront(stepPhys(poseAt(t,action.type,action.type==='idle'?-1:time),dt||1/60));
+   renderFront(stepPhys(poseAt(t),dt||1/60));
  }else if(rfChanged)draw();
  requestAnimationFrame(animate);
 }
-// モーションボタンと物理トグル
+// 物理トグル
 {
-  const box=panel.querySelector('.motions');
-  for(const [type,label] of MOTIONS){
-    const b=document.createElement('button');b.type='button';
-    b.textContent=label;b.dataset.motion=type;b.setAttribute('aria-pressed','false');
-    b.onclick=()=>playMotion(type);box.append(b);
-  }
   const physBox=panel.querySelector('.phys');
   physBox.onchange=()=>{physOn=physBox.checked;resetPhys();};
 }
-// 検証用API: 任意モーションの任意時刻を決定論的に描画する
 
 // ---- RigCore境界: 外部モーション入力（腰追従）をrigの仕組みで受ける ----
 // 腰ヨーは回転パラメータ angle に入り、拡張レイヤーの面変形 draw() で描く。
@@ -3326,7 +2776,6 @@ function setWaist(input={}){
   externalWaist.pitchDeg=clamp(+input.pitchDeg||0,-20,60);
   externalWaist.rollDeg=clamp(+input.rollDeg||0,-30,30);
   if(!externalWaist.active){canvas.style.transform='';return {...externalWaist};}
-  action.type='idle';
   angle.value=externalWaist.viewAngleDeg.toFixed(2);
   const sy=Math.max(0.55,Math.cos(externalWaist.pitchDeg*Math.PI/180));
   canvas.style.transformOrigin='50% 43%';
@@ -3344,7 +2793,7 @@ window.RigCore={
   setBodyMotion:bodySet, seekBodyMotion:bodySeek, advanceBodyMotion:bodyUpdate, getBodyMotion:bodyState,
   setWaist,
   setViewAngle(a){externalWaist.active=false;canvas.style.transform='';setAngle(a);return +angle.value;},
-  playMotion, setCoat(on){coat.checked=!!on;draw();return coat.checked;},
+  setCoat(on){coat.checked=!!on;draw();return coat.checked;},
   getState:()=>({angle:+angle.value,coat:coat.checked,ready,externalWaist:{...externalWaist}}),
 };
 
@@ -3355,33 +2804,16 @@ window.RigCore={
    setWaist({viewAngleDeg:+q.get('waist'),pitchDeg:+q.get('pitch')||0,rollDeg:+q.get('roll')||0});
  },100);}}
 
-window.__rig45={
-  motions:MOTIONS.map(m=>m[0]), durations:ACTION_DURATION,
-  play:playMotion,
-  seek(type,time,opts={}){
+window.__rigDebug={
+  seekIdle(time,opts={}){
     if(opts.coat!==undefined)coat.checked=!!opts.coat;
-    if(type==='turn'){
-      const dur=ACTION_DURATION.turn;
-      angle.value=(45*sin(TAU*clamp(time,0,dur)/dur)).toFixed(2);
-      action.type='idle'; draw();
-      return {type,time,angle:+angle.value};
-    }
-    angle.value=0; action.type='idle'; resetPhys();
+    angle.value=0; resetPhys();
     let pose=null; const step=1/60;
-    for(let tt=0;tt<=time+1e-9;tt+=step)
-      pose=stepPhys(poseAt(10+tt,type,tt),step);
-    if(!pose)pose=stepPhys(poseAt(10,type,0),step);
+    for(let tt=0;tt<=time+1e-9;tt+=step) pose=stepPhys(poseAt(10+tt),step);
+    if(!pose)pose=stepPhys(poseAt(10),step);
     ctx.clearRect(0,0,W,H); renderFront(pose);
-    const dets={}; let minDet=1e9;
-    for(const n in lastMatrices){const m=lastMatrices[n];const d=m[0]*m[3]-m[1]*m[2];dets[n]=+d.toFixed(3);minDet=Math.min(minDet,d);}
-    const wp=side=>transformPoint(lastRig['hand'+side],JOINT['wrist'+side]);
-    const ep=side=>transformPoint(lastRig['forearm'+side],JOINT['elbow'+side]);
-    return {type,time,rootX:+pose.rootX.toFixed(1),rootY:+pose.rootY.toFixed(1),
-      head:+pose.head.toFixed(2),headPitch:+pose.headPitch.toFixed(2),
-      eyeOpen:+pose.eyeOpen.toFixed(3),mouthOpen:+pose.mouthOpen.toFixed(2),
-      phys:Object.fromEntries(Object.entries(pose.phys).map(([k,v])=>[k,+v.toFixed(2)])),
-      minDet:+minDet.toFixed(3),
-      wristR:wp('R'),wristL:wp('L'),elbowR:ep('R'),elbowL:ep('L')};
+    return {time,eyeOpen:+pose.eyeOpen.toFixed(3),
+      phys:Object.fromEntries(Object.entries(pose.phys).map(([k,v])=>[k,+v.toFixed(2)]))};
   },
   setAngle(a){setAngle(a);return +angle.value;},
   setCoat(on){coat.checked=!!on;draw();return coat.checked;},

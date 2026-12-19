@@ -41,9 +41,6 @@
 .rig39-tools button:before {content:"";display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--dot);margin-right:6px;box-shadow:0 0 0 1px white}
 .rig39-tools button[aria-pressed=true] {background:#253044;color:white;border-color:#253044}
 .rig39-tools .adjust button:before{display:none}.adjust button{padding:8px}.adjust span{width:48px}
-.motions{display:flex;flex-wrap:wrap;gap:6px;padding:6px 0}
-.motions button{border:1px solid #abb4c4;background:white;color:#253044;padding:8px 11px;border-radius:20px;cursor:pointer;font-size:14px}
-.motions button[aria-pressed=true]{background:#253044;color:white}
 </style>
 <style>
 body{display:grid;grid-template-columns:minmax(0,432px);justify-content:center;grid-template-areas:"controls" "rig";gap:10px;margin:8px;align-items:start}
@@ -64,12 +61,17 @@ body{display:grid;grid-template-columns:minmax(0,432px);justify-content:center;g
  <span class="gainText">1.00倍</span></label>
  <small>±45°は固定。頂点編集中は等倍。</small>
  <label><input type="checkbox" class="coat" checked>ジャケットあり</label> <small>OFF でジャケットなし</small>
-<div class="motions" aria-label="モーション"></div>
+<details class="vrmaDebug" open><summary>VRMAデバッグ</summary>
+ <label>VRMAファイル<input class="vrma-file" type="file" accept=".vrma" style="max-width:65%"></label>
+ <button class="vrma-stop" type="button">停止</button>
+ <div class="vrma-status" role="status"></div>
+ <small>自作モーションは削除済み。モーション確認は各自が入手したVRMAで行います。VRMAファイルは第三者の配布素材のため同梱していません。出典・ライセンスを確認して使ってください。現在は腰の向きだけがrigへ入ります。</small>
+</details>
  <details class="faceControls"><summary>表情・視線・口パク</summary></details>
  <style>.faceControls{margin:7px 0 10px}.faceControls summary{cursor:pointer}.face-grid{display:grid;grid-template-columns:repeat(2,minmax(130px,1fr));gap:0 6px}.face-grid label{font-size:13px}.face-grid input{min-width:0;width:60%}.faceControls [role="status"]{font-size:12px;margin-left:8px}</style>
-<label><input type="checkbox" class="phys" checked>物理揺れ（髪・リボン・裾・レース）</label> <span class="motionStatus"></span>
+<label><input type="checkbox" class="phys" checked>物理揺れ（髪・リボン・裾・レース）</label>
  <nav style="display:none"></nav>
- <small>左右ドラッグで変形。正面でタップ・長押しモーション。モーションは上のボタンでも再生。</small>
+ <small>左右ドラッグで変形。モーション確認はVRMAデバッグから。</small>
  <details class="adjust"><summary>頂点キーフォーム編集</summary>
  <div class="keys"></div>
  <select aria-label="補正パーツ" style="font-size:16px"></select> 5角度で編集・間は自動補間
@@ -92,3 +94,4 @@ body{display:grid;grid-template-columns:minmax(0,432px);justify-content:center;g
 </div>
 <canvas class="live2d-motion-test" width="864" height="1152" tabindex="0" aria-label="左右ドラッグで変形"></canvas>
 <script src="./src/rig.js"></script>
+<script type="module" src="./src/vrma-debug.mjs"></script>
