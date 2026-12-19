@@ -6,13 +6,28 @@
 // 出典とライセンス（商用可否・クレジット要否・再配布制限）は使う前に確認すること。
 //
 // 外部ライブラリ依存なし。VRMA（glTFバイナリ）から humanoid の
-// hips / spine / chest の回転チャンネルだけを直接読み、腰の向きを
-// waist-input.mjs 経由で RigCore.setWaist へ渡す。
-// 腕・頭など腰以外の関節はまだrigへ入っていない（腰追従のみ）。
+// 上半身14骨をRigCoreへ渡し、描画には従来の腰入力のみを使う。
 
-import { applyWaistInput } from './waist-input.mjs';
+import { rigWaistInput } from './waist-input.mjs';
 
 const DEG = 180 / Math.PI;
+
+const upperBones = [
+  'hips', 'spine', 'chest', 'upperChest', 'neck', 'head',
+  'leftShoulder', 'leftUpperArm', 'leftLowerArm', 'leftHand',
+  'rightShoulder', 'rightUpperArm', 'rightLowerArm', 'rightHand',
+];
+
+const identity = [0, 0, 0, 1];
+const inverse = ([x, y, z, w]) => [-x, -y, -z, w];
+const dot = (a, b) => a.reduce((sum, v, i) => sum + v*b[i], 0);
+
+function unit(q, previous) {
+  const n = Math.hypot(...q);
+  if (!n || !Number.isFinite(n)) throw new Error('不正な回転クォータニオン');
+  const scale = dot(q, previous) < 0 ? -n : n;
+  return q.map(v => v / scale);
+}
 
 // ---- glTFバイナリ（.vrma）パーサ ----
 export function parseVrma(buffer) {
@@ -56,26 +71,60 @@ export function parseVrma(buffer) {
     return out;
   };
 
-  const track = (boneName) => {
-    const bone = bones[boneName];
-    if (!bone) return null;
-    const ch = anim.channels.find(c => c.target.node === bone.node && c.target.path === 'rotation');
-    if (!ch) return null;
-    const sampler = anim.samplers[ch.sampler];
-    const times = readAccessor(sampler.input);
-    const quats = readAccessor(sampler.output); // [x,y,z,w]
-    return { times, quats, duration: times[times.length - 1] || 0 };
-  };
+  const parents = [];
+  json.nodes.forEach((node, i) => {
+    for (const child of node.children || []) parents[child] = i;
+  });
+  const rotations = new Map();
+  for (const ch of anim.channels) {
+    if (ch.target.path === 'rotation') rotations.set(ch.target.node, anim.samplers[ch.sampler]);
+  }
 
-  const hips = track('hips');
-  if (!hips) throw new Error('hips の回転チャンネルがありません');
-  return {
-    name: anim.name || '',
-    duration: hips.duration,
-    hips,
-    spine: track('spine'),
-    chest: track('chest') || track('upperChest'),
-  };
+  function readTrack(i, rest, label) {
+    const sampler = rotations.get(i);
+    if (!sampler) return null;
+    const interpolation = sampler.interpolation ?? 'LINEAR';
+    if (!['LINEAR', 'STEP'].includes(interpolation)) {
+      throw new Error(label + ' の未対応補間: ' + interpolation);
+    }
+    const times = readAccessor(sampler.input);
+    const quats = readAccessor(sampler.output);
+    if (!times.length || times.length !== quats.length) throw new Error(label + ' のキー数が不正');
+    // 終端・STEPでも符号が戻らないよう、読み込み時に隣接キーの半球を揃える。
+    for (let k = 0; k < quats.length; k++) {
+      quats[k] = unit(quats[k], k ? quats[k-1] : rest);
+    }
+    return { times, quats, interpolation, duration: times[times.length - 1] };
+  }
+
+  // 非humanoidの中間ノードも含め、対象の祖先だけを親から順に登録する。
+  const hierarchy = new Map();
+  const visiting = new Set();
+  function register(i) {
+    if (hierarchy.has(i)) return;
+    if (visiting.has(i)) throw new Error('ノード階層が循環しています');
+    visiting.add(i);
+    const node = json.nodes[i];
+    if (node.matrix) throw new Error('matrix形式の基準姿勢は未対応: node ' + i);
+    const parent = parents[i];
+    if (parent != null) register(parent);
+    const rest = unit(node.rotation ?? identity, identity);
+    const worldRest = qmul(hierarchy.get(parent)?.worldRest ?? identity, rest);
+    const label = upperBones.find(name => bones[name]?.node === i) ?? ('node ' + i);
+    hierarchy.set(i, { parent, rest, worldRest, track: readTrack(i, rest, label) });
+    visiting.delete(i);
+  }
+
+  const clip = { name: anim.name || '', duration: 0, hierarchy, nodes: {} };
+  for (const name of upperBones) {
+    const i = bones[name]?.node;
+    if (i != null) register(i);
+    clip.nodes[name] = i ?? null;
+    clip[name] = hierarchy.get(i)?.track ?? null;
+    clip.duration = Math.max(clip.duration, clip[name]?.duration ?? 0);
+  }
+  if (!clip.hips) throw new Error('hips の回転チャンネルがありません');
+  return clip;
 }
 
 const qmul = (a, b) => [
@@ -85,20 +134,37 @@ const qmul = (a, b) => [
   a[3]*b[3] - a[0]*b[0] - a[1]*b[1] - a[2]*b[2],
 ];
 
-function sampleTrack(track, t) {
+function sampleTrack(track, t, legacyWaist = false) {
   if (!track) return [0, 0, 0, 1];
   const { times, quats } = track;
   if (t <= times[0]) return quats[0];
   if (t >= times[times.length - 1]) return quats[quats.length - 1];
   let lo = 0, hi = times.length - 1;
   while (hi - lo > 1) { const mid = (lo + hi) >> 1; (times[mid] <= t ? lo = mid : hi = mid); }
-  const f = (t - times[lo]) / Math.max(1e-6, times[hi] - times[lo]);
-  let [ax, ay, az, aw] = quats[lo];
-  let [bx, by, bz, bw] = quats[hi];
-  if (ax*bx + ay*by + az*bz + aw*bw < 0) { bx = -bx; by = -by; bz = -bz; bw = -bw; }
-  const q = [ax+(bx-ax)*f, ay+(by-ay)*f, az+(bz-az)*f, aw+(bw-aw)*f];
-  const n = Math.hypot(...q) || 1;
-  return q.map(v => v / n);
+  const a = quats[lo], b = quats[hi];
+  if (track.interpolation === 'STEP') return a;
+  const f = (t - times[lo]) / (times[hi] - times[lo]);
+  // glTF LINEARは球面補間。既存の腰追従と微小角では正規化線形補間を使う。
+  const cos = dot(a, b);
+  if (legacyWaist || cos > 0.9995) return unit(a.map((v, i) => v + (b[i]-v)*f), a);
+  const angle = Math.acos(cos);
+  const x = Math.sin((1-f)*angle), y = Math.sin(f*angle);
+  return unit(a.map((v, i) => v*x + b[i]*y), a);
+}
+
+// 左右は本人基準。右手系 [x,y,z,w]。関節差分は基準の局所軸、
+// ワールド差分は世界軸で表す。角度表示は右手系 Y-X-Z 順の度数。
+export function upperBodyAt(clip, t) {
+  const transforms = new Map();
+  for (const [i, { parent, rest, worldRest, track }] of clip.hierarchy) {
+    const local = track ? sampleTrack(track, t) : rest;
+    const world = qmul(transforms.get(parent)?.world ?? identity, local);
+    const localDelta = qmul(inverse(rest), local);
+    const worldDelta = qmul(world, inverse(worldRest));
+    transforms.set(i, { world, localDelta, worldDelta, ...quatToYawPitchRoll(localDelta) });
+  }
+  // ノード欠損はnull。トラックのみ欠損なら基準回転のまま親に追従する。
+  return Object.fromEntries(upperBones.map(name => [name, transforms.get(clip.nodes[name]) ?? null]));
 }
 
 // クォータニオン [x,y,z,w] をヨー(Y)・ピッチ(X)・ロール(Z) の度に変換する。
@@ -111,9 +177,9 @@ export function quatToYawPitchRoll([x, y, z, w]) {
 
 // 時刻 t の腰入力（waist-input.mjs が受ける形）。
 export function waistAt(clip, t) {
-  const hipsQ = sampleTrack(clip.hips, t);
+  const hipsQ = sampleTrack(clip.hips, t, true);
   const hips = quatToYawPitchRoll(hipsQ);
-  const chestQ = qmul(qmul(hipsQ, sampleTrack(clip.spine, t)), sampleTrack(clip.chest, t));
+  const chestQ = qmul(qmul(hipsQ, sampleTrack(clip.spine, t, true)), sampleTrack(clip.chest ?? clip.upperChest, t, true));
   const chest = quatToYawPitchRoll(chestQ);
   return {
     yawDeg: hips.yawDeg,
@@ -124,35 +190,54 @@ export function waistAt(clip, t) {
   };
 }
 
-// ---- ブラウザ側UI（index.html の .vrma-file / .vrma-stop / .vrma-status） ----
-if (typeof document !== 'undefined') {
-  const fileInput = document.querySelector('.vrma-file');
-  const stopBtn = document.querySelector('.vrma-stop');
-  const status = document.querySelector('.vrma-status');
-  let raf = 0, state = null;
-  const stop = (msg) => {
-    cancelAnimationFrame(raf); raf = 0; state = null;
-    if (window.RigCore) window.RigCore.setViewAngle(0);
-    if (status && msg) status.textContent = msg;
+// 60fps で従来の alpha=.5 に一致。シーク時は履歴を破棄する。
+export function vrmaSource(clip, report) {
+  let state = null;
+  return (time, dt, seek) => {
+    const t = time % Math.max(clip.duration, 0.01);
+    const waist = rigWaistInput(waistAt(clip, t), seek ? null : state, 1 - 0.5 ** (60 * dt));
+    state = waist.state;
+    report?.(t, waist);
+    return { pose: upperBodyAt(clip, t), waist };
   };
-  if (stopBtn) stopBtn.onclick = () => stop('VRMA停止');
-  if (fileInput) fileInput.onchange = async () => {
-    const file = fileInput.files && fileInput.files[0];
+}
+
+export function bindVrmaUI(doc, rig) {
+  const fileInput = doc.querySelector('.vrma-file');
+  const status = doc.querySelector('.vrma-status');
+  const pause = doc.querySelector('.vrma-pause');
+  const seconds = doc.querySelector('.vrma-time');
+  let selection = 0;
+  function stop(msg) {
+    selection++;
+    rig.setMotion(null);
+    pause.textContent = '一時停止';
+    status.textContent = msg;
+  }
+  doc.querySelector('.vrma-stop').onclick = () => stop('VRMA停止');
+  pause.onclick = () => {
+    rig.pause(!rig.getPlayback().paused);
+    pause.textContent = rig.getPlayback().paused ? '再開' : '一時停止';
+  };
+  doc.querySelector('.vrma-seek').onclick = () => rig.seek(seconds.valueAsNumber);
+  fileInput.onchange = async () => {
+    const file = fileInput.files[0];
     if (!file) return;
+    fileInput.value = '';
+    const id = ++selection;
     try {
-      const clip = parseVrma(await file.arrayBuffer());
-      const start = performance.now() / 1000;
-      const tick = () => {
-        const t = (performance.now() / 1000 - start) % Math.max(clip.duration, 0.01);
-        const out = applyWaistInput(window.RigCore, waistAt(clip, t), state, 0.5);
-        state = out.state;
-        if (status) status.textContent =
+      const buffer = await file.arrayBuffer();
+      if (id !== selection) return;
+      const clip = parseVrma(buffer);
+      pause.textContent = '一時停止';
+      rig.setMotion(vrmaSource(clip, (t, out) => {
+        status.textContent =
           `${file.name} ${t.toFixed(2)}s / ${clip.duration.toFixed(2)}s 腰ヨー ${out.rawYawDeg.toFixed(1)}°→${out.viewAngleDeg.toFixed(1)}°`;
-        raf = requestAnimationFrame(tick);
-      };
-      cancelAnimationFrame(raf); state = null; tick();
+      }));
     } catch (e) {
-      stop('VRMA読み込み失敗: ' + e.message);
+      if (id === selection) stop('VRMA読み込み失敗: ' + e.message);
     }
   };
 }
+
+if (typeof document !== 'undefined') bindVrmaUI(document, window.RigCore);

@@ -2557,13 +2557,13 @@ const bodyKeysMotion=['breathing','hair','clothes','lace'];
 function bodyRunning(){return bodyKeysMotion.some(k=>bodyAnimation[k]);}
 function bodyPreviewOn(){return bodyRunning()&&!inspecting();}
 const bodyTarget=(a)=>clamp(a/45,-1,1);
-function bodyUpdate(seconds,value){
+function bodyUpdate(seconds,value,frameDt){
  const b=bodyAnimation;
  const goal=b.upperGoal??bodyTarget(value);
- const dt=b.last==null?0:clamp(seconds-b.last,0,.08);
+ const dt=frameDt??(b.last==null?0:clamp(seconds-b.last,0,.08));
  if(b.last==null){b.hairLag=goal;b.clothesLag=goal;b.laceLag=goal;}
  b.last=seconds;
- b.clock+=dt;
+ b.clock=frameDt==null?b.clock+dt:seconds;
  const follow=(v,tau)=>1-Math.exp(-dt/tau);
  b.hairLag=lerp(b.hairLag,goal,follow(dt,.30));
  b.clothesLag=lerp(b.clothesLag,goal,follow(dt,.40));
@@ -2602,20 +2602,11 @@ function bodyOutput(frame){
  return output;
 }
 let bodyWarpBuffer=null;
-function bodyDrawFrame(now){
- if(!bodyPreviewOn()||!ready)return false;
- const b=bodyAnimation;
- if(b.renderedAt!=null&&now-b.renderedAt<1000/24)return true;
- b.renderedAt=now;
- bodyUpdate(now/1000,+angle.value);
- draw();
- return true;
-}
 function bodySet(opts={}){
  const b=bodyAnimation;
  for(const k of bodyKeysMotion)if(k in opts)b[k]=!!opts[k];
  if('upperTarget' in opts)b.upperGoal=opts.upperTarget==null?null:clamp(+opts.upperTarget||0,-1,1);
- if(opts.reset){b.clock=0;b.last=null;b.renderedAt=null;b.breath=0;}
+ if(opts.reset){b.clock=0;b.last=null;b.breath=0;}
  for(const k of bodyKeysMotion)panel.querySelector('.body-'+k).checked=b[k];
  if(opts.render!==false)draw();
  return bodyState();
@@ -2749,15 +2740,86 @@ for(const name of ['',...names.filter(n=>!['torso','jacket_front2','decollete','
  btn.onclick=()=>{selected=name;for(const b of nav.children)b.setAttribute('aria-pressed',b===btn);draw()};
  nav.append(btn);
 }
-let lastFrameT=0;
-function animate(now){
- const t=now/1000, dt=clamp(t-(lastFrameT||t),0,0.05); lastFrameT=t;
- const rfChanged=rfTick(t,dt||1/60);
- if(bodyDrawFrame(now)){/* breathing / sway on the turn mesh */}
- else if(!externalWaist.active&&!+angle.value&&!inspecting()&&idleMotion.checked){
+// upperBodyAt と同じ骨名・回転形式。毎回全置換し、欠損骨には中立値を使う。
+const upperBones=['hips','spine','chest','upperChest','neck','head',
+ 'leftShoulder','leftUpperArm','leftLowerArm','leftHand',
+ 'rightShoulder','rightUpperArm','rightLowerArm','rightHand'];
+function rotation(q){
+ return Array.isArray(q)&&q.length===4&&[0,1,2,3].every(i=>Number.isFinite(q[i]))&&
+   Math.hypot(...q)>0&&Number.isFinite(Math.hypot(...q)) ? [...q] : [0,0,0,1];
+}
+const finiteDegree=v=>Number.isFinite(v)?v:0;
+function readPose(input){
+ return Object.fromEntries(upperBones.map(name=>{
+   const b=input?.[name];
+   return [name,{yawDeg:finiteDegree(b?.yawDeg),pitchDeg:finiteDegree(b?.pitchDeg),
+     rollDeg:finiteDegree(b?.rollDeg),localDelta:rotation(b?.localDelta),
+     worldDelta:rotation(b?.worldDelta),world:rotation(b?.world)}];
+ }));
+}
+let upperPose=readPose();
+function setUpperBodyPose(input,waist){
+ upperPose=readPose(input);
+ const hips=upperPose.hips;
+ // VRMA の腰追従は従来の絶対回転・補間を優先する。
+ setWaist(waist??{viewAngleDeg:hips.yawDeg,pitchDeg:hips.pitchDeg,rollDeg:hips.rollDeg},false);
+}
+function resetUpperBodyPose(){
+ upperPose=readPose();
+ setWaist({active:false});
+ angle.value=0;
+}
+
+// 単一の RAF。秒単位で入力 → 表情 → 揺れ・物理 → 最終描画。
+let motion=null,paused=false,time=0,lastFrameT=null;
+function updateFrame(dt,force=false){
+ if(motion){
+   const sample=motion(time,dt,force);
+   setUpperBodyPose(sample.pose,sample.waist);
+ }
+ const rfChanged=rfTick(time,dt);
+ const preview=bodyPreviewOn();
+ if(preview)bodyUpdate(time,+angle.value,dt);
+ if(!ready)return;
+ if(!preview&&!externalWaist.active&&!+angle.value&&!inspecting()&&idleMotion.checked){
+   const pose=stepPhys(poseAt(time),dt);
    ctx.clearRect(0,0,W,H);
-   renderFront(stepPhys(poseAt(t),dt||1/60));
- }else if(rfChanged)draw();
+   renderFront(pose);
+ }else if(force||motion||preview||rfChanged)draw();
+}
+function seek(seconds){
+ time=Number.isFinite(seconds)?Math.max(0,seconds):0;
+ lastFrameT=null;
+ resetPhys();
+ bodyAnimation.last=null;
+ bodyAnimation.hairLag=bodyAnimation.clothesLag=bodyAnimation.laceLag=0;
+ bodyAnimation.clock=time;
+ bodyAnimation.breath=0;
+ blinkStart=-100;
+ nextBlink=time+2;
+ rfValues={...rfTarget};
+ rfBlend={...RF_PRESETS[rfExpr]};
+ rfStamp++;
+ updateFrame(0,true);
+}
+function setMotion(source){
+ motion=source;
+ paused=false;
+ if(!source)resetUpperBodyPose();
+ seek(0);
+}
+function pause(value=true){
+ if(paused!==!!value)lastFrameT=null;
+ paused=!!value;
+}
+document.addEventListener?.('visibilitychange',()=>{lastFrameT=null;});
+function animate(now){
+ if(!paused&&!document.hidden){
+   const dt=lastFrameT==null?0:clamp((now-lastFrameT)/1000,0,.25);
+   lastFrameT=now;
+   time+=dt;
+   updateFrame(dt);
+ }
  requestAnimationFrame(animate);
 }
 // 物理トグル
@@ -2770,7 +2832,7 @@ function animate(now){
 // 腰ヨーは回転パラメータ angle に入り、拡張レイヤーの面変形 draw() で描く。
 // cos横圧縮の近似は使わない。ピッチは腰中心の縦圧縮、ロールは画面回転で受ける。
 const externalWaist={active:false,viewAngleDeg:0,pitchDeg:0,rollDeg:0,lastSent:0};
-function setWaist(input={}){
+function setWaist(input={},render=true){
   externalWaist.active=input.active!==false;
   externalWaist.viewAngleDeg=clamp(+input.viewAngleDeg||0,-45,45);
   externalWaist.pitchDeg=clamp(+input.pitchDeg||0,-20,60);
@@ -2780,7 +2842,7 @@ function setWaist(input={}){
   const sy=Math.max(0.55,Math.cos(externalWaist.pitchDeg*Math.PI/180));
   canvas.style.transformOrigin='50% 43%';
   canvas.style.transform='rotate('+externalWaist.rollDeg.toFixed(2)+'deg) scaleY('+sy.toFixed(3)+')';
-  draw();
+  if(render)draw();
   return {...externalWaist};
 }
 window.addEventListener('message',e=>{
@@ -2792,6 +2854,11 @@ window.RigCore={
   version:46,
   setBodyMotion:bodySet, seekBodyMotion:bodySeek, advanceBodyMotion:bodyUpdate, getBodyMotion:bodyState,
   setWaist,
+  setUpperBodyPose(input){setUpperBodyPose(input);draw();},
+  getUpperBodyPose:()=>structuredClone(upperPose),
+  resetUpperBodyPose(){resetUpperBodyPose();draw();},
+  setMotion,pause,seek,
+  getPlayback:()=>({time,paused,active:!!motion}),
   setViewAngle(a){externalWaist.active=false;canvas.style.transform='';setAngle(a);return +angle.value;},
   setCoat(on){coat.checked=!!on;draw();return coat.checked;},
   getState:()=>({angle:+angle.value,coat:coat.checked,ready,externalWaist:{...externalWaist}}),
@@ -2805,6 +2872,7 @@ window.RigCore={
  },100);}}
 
 window.__rigDebug={
+  getPhysics:()=>structuredClone(physState),
   seekIdle(time,opts={}){
     if(opts.coat!==undefined)coat.checked=!!opts.coat;
     angle.value=0; resetPhys();

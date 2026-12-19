@@ -64,8 +64,11 @@ body{display:grid;grid-template-columns:minmax(0,432px);justify-content:center;g
 <details class="vrmaDebug" open><summary>VRMAデバッグ</summary>
  <label>VRMAファイル<input class="vrma-file" type="file" accept=".vrma" style="max-width:65%"></label>
  <button class="vrma-stop" type="button">停止</button>
+ <button class="vrma-pause" type="button">一時停止</button>
+ <label>時刻（秒）<input class="vrma-time" type="number" min="0" step="0.01" value="0"></label>
+ <button class="vrma-seek" type="button">シーク</button>
  <div class="vrma-status" role="status"></div>
- <small>自作モーションは削除済み。モーション確認は各自が入手したVRMAで行います。VRMAファイルは第三者の配布素材のため同梱していません。出典・ライセンスを確認して使ってください。現在は腰の向きだけがrigへ入ります。</small>
+ <small>自作モーションは削除済み。モーション確認は各自が入手したVRMAで行います。VRMAファイルは第三者の配布素材のため同梱していません。出典・ライセンスを確認して使ってください。上半身14骨を取得し、現在は腰のみ描画に反映します。</small>
 </details>
  <details class="faceControls"><summary>表情・視線・口パク</summary></details>
  <style>.faceControls{margin:7px 0 10px}.faceControls summary{cursor:pointer}.face-grid{display:grid;grid-template-columns:repeat(2,minmax(130px,1fr));gap:0 6px}.face-grid label{font-size:13px}.face-grid input{min-width:0;width:60%}.faceControls [role="status"]{font-size:12px;margin-left:8px}</style>

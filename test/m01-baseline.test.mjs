@@ -422,7 +422,7 @@ function makePanel() {
 }
 
 // rig.js を新規インスタンスとして起動し、M01条件で10条件を描画する。
-async function renderBaseline() {
+export async function bootRig(configure) {
   const panel = makePanel();
   const canvas = makeCanvas(W, H);
   canvas._prev = panel;
@@ -452,6 +452,7 @@ async function renderBaseline() {
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
   sandbox.addEventListener = () => {};
+  configure?.(sandbox);
   vm.createContext(sandbox);
   const code = fs.readFileSync(path.join(ROOT, 'src', 'rig.js'), 'utf8');
   vm.runInContext(code, sandbox, { filename: 'src/rig.js' });
@@ -463,6 +464,11 @@ async function renderBaseline() {
   }
   assert.equal(sandbox.RigCore.getState().ready, true, 'rig did not become ready');
 
+  return {panel, canvas, sandbox};
+}
+
+async function renderBaseline() {
+  const {panel, canvas, sandbox} = await bootRig();
   // M01条件の固定: 揺れOFF・表情通常・倍率1・編集OFFは panel 既定の確認込み。
   const phys = panel.querySelector('.phys');
   phys.checked = false;
@@ -510,6 +516,7 @@ function diffPixels(a, b) {
   return diff;
 }
 
+if (import.meta.main) {
 const args = process.argv.slice(2);
 const update = args.includes('--update');
 const dumpIdx = args.indexOf('--dump');
@@ -575,3 +582,4 @@ if (update) {
 }
 for (const c of manifest.conditions)
   console.log(`  yaw=${String(c.yaw).padStart(5)} coat=${c.coat ? 'on ' : 'off'} sha256=${c.sha256.slice(0, 16)} opaque=${c.opaquePixels}`);
+}
