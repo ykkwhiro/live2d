@@ -78,6 +78,7 @@ const textures={"back_hair":[344,64,"./assets/sprite-b1c01a5b91845f2b.png"],"leg
     chest: point(432, 350),
     neck: point(432, 251),
     head: point(432, 230),
+    neckPivot: point(432, 237),
     headCenter: point(432, 151),
     ribbon: point(432, 257),
 
@@ -1507,7 +1508,7 @@ function raster(model,t){
      }
      // Keep the neck crop inside the bare collar as the shoulder rotates.
      if(model.join)coverage*=1-range(0,.6,model.join)*range(243,252,j)*range(24,32,Math.abs(i-432));
-     if(model.join)coverage*=1-model.join*images.neckJoin.data[l+3]/255;
+     if(model.join||model.hideChin)coverage*=1-(model.hideChin||model.join)*images.neckJoin.data[l+3]/255;
      if(model.splitLocks)coverage*=1-earDepth[index];
      if(model.occlude60){
        const {dx,dy,t}=model.occlude60,Y=j+.5-dy,X=i+.5-dx;
@@ -2662,6 +2663,133 @@ function bodyLayerWarp(name){
  };
 }
 
+// Local VRMA rotations. Hips are already included in the view and CSS.
+function upperTurn(bodyYaw){
+ const {spine,chest,upperChest,neck,head}=upperPose;
+ const sum=k=>spine[k]%360+chest[k]%360+upperChest[k]%360;
+ const yaw=sum('yawDeg'),pitch=sum('pitchDeg'),roll=sum('rollDeg');
+ const faceYaw=clamp(bodyYaw+yaw+neck.yawDeg%360+head.yawDeg%360,-45,45);
+ return {bodyYaw,faceYaw,yaw,pitch,roll,neck,head};
+}
+
+function anchorPoint(parts,t,name,id){
+ const m=parts.find(p=>p.name===name),{x,y}=JOINT[id];
+ return project(m,[x,y],m.progress??t);
+}
+
+// Keep the cheek masks, ear depth and expression textures in face space.
+// Back hair and the foreground share one transform across the collar.
+const headLayers=new Set(['back_hair','face','mouth','eyes','brows','side_hair','front_hair','braid','beret']);
+let turnBuffer;
+function compositeTurn(matrix,top,bottom,torso=false){
+ const src=frame.data,dst=turnBuffer;
+ const [a,b,c,d,e,f]=matrix,det=a*d-b*c;
+ const floor=Math.floor;
+ for(let y=top;y<bottom;y++){
+   // Fade the inverse chest displacement to zero at the waist.
+   const w=torso?1-range(350,479,y):1;
+   const u=lerp(1,d/det,w),v=-w*b/det;
+   const x0=w*(-d*e-c*(y+.5-f))/det+.5*u-.5;
+   const y0=lerp(y+.5,(b*e+a*(y+.5-f))/det,w)+.5*v-.5;
+   for(let x=0,i=4*y*W;x<W;x++,i+=4){
+     const X=x0+x*u,Y=y0+x*v,j=floor(X),k=floor(Y);
+     if(j<0||k<0||j>=W-1||k>=(torso?H:bottom)-1)continue;
+     const l=4*(j+k*W),r=l+4*W,fx=X-j,fy=Y-k;
+     const p=src[l+3]*(1-fx)*(1-fy),q=src[l+7]*fx*(1-fy);
+     const s=src[r+3]*(1-fx)*fy,h=src[r+7]*fx*fy,alpha=p+q+s+h;
+     if(!alpha)continue;
+     const under=dst[i+3]*(1-alpha/255),total=alpha+under;
+     for(let n=0;n<3;n++)dst[i+n]=(p*src[l+n]+q*src[l+4+n]+s*src[r+n]+h*src[r+4+n]+under*dst[i+n])/total;
+     dst[i+3]=total;
+   }
+ }
+}
+
+function drawUpperTurn(body,t,face,ft,turn){
+ const {neck,head,faceYaw,yaw,pitch,roll}=turn;
+ const [nx,ny]=anchorPoint(body,t,'neck','neck');
+ const [px,py]=anchorPoint(body,t,'neck','neckPivot');
+ const [hx,hy]=anchorPoint(body,t,'face','head');
+ const [fx,fy]=anchorPoint(face,ft,'face','head');
+ // Orthographic nod: shorten the vertical axis and move the front
+ // surface by its depth. The throat stays fixed at the collar.
+ const nod=clamp(head.pitchDeg,-35,35)*DEG,tilt=clamp(neck.pitchDeg,-25,25)*DEG;
+ const base=pivot({x:nx,y:ny},clamp(neck.rollDeg,-25,25),1,cos(tilt));
+ const local=child(base,{x:px,y:py},clamp(head.rollDeg,-35,35),1,cos(nod));
+ // The keyed body already includes the resting chin offset. Rotate its
+ // 26 px forward depth about the neck, adding only the projection change.
+ const chinArc=26*(sin(faceYaw*DEG)-sin(turn.bodyYaw*DEG));
+ // The left key's visible chin sits 1 px outside the projected anchor
+ // and leaves more throat exposed. Register the whole head in neck space
+ // only for additional left yaw, saturating at the measured 30° pose.
+ const left=range(0,30,Math.min(-faceYaw,turn.bodyYaw-faceYaw));
+ const matrix=multiply(local,translation(
+   hx+chinArc-fx+left,hy-fy+1.25*left+22*sin(nod)+14*sin(tilt)));
+ turnBuffer??=new Uint8ClampedArray(frame.data.length);
+ turnBuffer.fill(0);
+ const end=4*W*380;
+ frame.data.fill(0);
+ for(const m of face)if(m.name==='back_hair')raster(m,m.progress??ft);
+ compositeTurn(matrix,0,380);
+ frame.data.set(turnBuffer.subarray(0,end));
+ // Bend the neck and its 13a underlay together, pinning the bottom edge.
+ function bendNeck(m,phase){
+   const vertices=m.vertices.map(([x,y,u,v])=>{
+     const X=x+phase*u,Y=y+phase*v,w=1-range(ny-22,ny,Y);
+     const p=transformPoint(base,point(X,Y));
+     return [x,y,lerp(X,p.x,w)-x,lerp(Y,p.y,w)-y];
+   });
+   return {...m,vertices,phase:1,underlay:m.underlay?.map(layer=>bendNeck(layer,layer.phase))};
+ }
+ for(const m of body)if(!headLayers.has(m.name)){
+   const phase=m.progress??t;
+   if(m.name==='neck'){
+     // The chin can expose the throat even at zero body yaw.
+     const layer={...m,source:images.throat,phase,opacity:1,join:0,underlay:null};
+     // At the endpoints the projected top edge slides past the collar.
+     // Keep a narrow strip of the existing neck behind that moving edge.
+     const bridge=m.vertices.map(([x,y])=>[x,y,nx+.62*(x-432)-x,ny+1.1*(y-254)-y]);
+     // Fade the baked chin line as the real chin uncovers layer 13a.
+     const hideChin=range(0,5,Math.abs(chinArc));
+     raster({...m,hideChin,vertices:bridge,join:0,underlay:null},1);
+     const neckPart={...m,hideChin:Math.max(m.join||0,hideChin),underlay:[layer]};
+     if(neck.rollDeg||tilt)raster(bendNeck(neckPart,phase),1);
+     else raster(neckPart,phase);
+   }
+   else raster(m,phase);
+ }
+ finishArms(t);
+ turnBuffer.set(frame.data.subarray(0,end));
+ frame.data.fill(0,0,end);
+ paintLayers(face.filter(m=>headLayers.has(m.name)&&m.name!=='back_hair'),ft,faceYaw);
+ compositeTurn(matrix,0,380);
+ frame.data.set(turnBuffer.subarray(0,end));
+ if(yaw||pitch||roll){
+   const [x,y]=anchorPoint(body,t,'shoulders','chest');
+   const angle=clamp(yaw,-45,45)*DEG,bend=clamp(pitch,-30,30)*DEG;
+   const chest=pivot({x,y},clamp(roll,-18,18),1-.14*(1-cos(angle)),cos(bend));
+   chest[4]+=26*sin(angle);
+   chest[5]+=18*sin(bend);
+   turnBuffer.fill(0,0,4*W*479);
+   compositeTurn(chest,0,479,true);
+   frame.data.set(turnBuffer.subarray(0,4*W*479));
+ }
+}
+
+function faceParts(raw,dressed,view,t,value){
+ const hair=leftTempleSwitch.checked?splitLeftTemple(dressed,raw,view,t):dressed;
+ return value>0?sideCheek63(rightFace61(hair,raw,t).map(m=>smoothBangRoot62(m,t)),t):planCheek60(hair,view,t);
+}
+
+function paintLayers(active,t,value){
+ let cheekBand64=null;
+ for(const m of active){
+   if(value>0&&t>.16&&m.name==='side_hair'&&m.visible)cheekBand64=captureCheek64();
+   raster(rfRasterFace(value>=0?mouthOnly70(m):m),m.progress??t);
+   if(cheekBand64&&m.name==='front_hair'&&m.visible)resolveCheekEdge64(t,cheekBand64);
+ }
+}
+
 function draw(){
  if(!ready)return;
  turnGain.disabled=editor.open;
@@ -2673,17 +2801,20 @@ function draw(){
  if(!t&&!inspecting()&&idleMotion.checked&&!externalWaist.active&&!bodyPreviewOn())return;
  const raw=models[view].map(m=>adjusted(m,t,value));
  const dressed=dress(raw,view,t);
- const hair=leftTempleSwitch.checked?splitLeftTemple(dressed,raw,view,t):dressed;
- const active=value>0?sideCheek63(rightFace61(hair,raw,t).map(m=>smoothBangRoot62(m,t)),t):planCheek60(hair,view,t);
- frame.data.fill(0);
+ const turn=upperTurn(value),a=turn.faceYaw,ft=Math.abs(a)/45,fv=a<0?'diag2':'diag';
+ const separate=a!==value;
+ const source=separate?models[fv].map(m=>adjusted(m,ft,a)):raw;
+ const face=faceParts(source,separate?dress(source,fv,ft):dressed,fv,ft,a);
+ const active=separate?dressed.map(m=>headLayers.has(m.name)?face.find(p=>p.name===m.name):m):face;
  frontArms(active,view,t,value);
- let cheekBand64=null;
- for(const m of active){
-   if(value>0&&t>.16&&m.name==='side_hair'&&m.visible)cheekBand64=captureCheek64();
-   raster(rfRasterFace(value>=0?mouthOnly70(m):m),m.progress??t);
-   if(cheekBand64&&m.name==='front_hair'&&m.visible)resolveCheekEdge64(t,cheekBand64);
+ if(separate||turn.yaw||turn.pitch||turn.roll||turn.neck.pitchDeg||turn.neck.rollDeg||
+    turn.head.pitchDeg||turn.head.rollDeg){
+   drawUpperTurn(dressed,t,face,ft,turn);
+ }else{
+   frame.data.fill(0);
+   paintLayers(active,t,value);
+   finishArms(t);
  }
- finishArms(t);
  ctx.putImageData(bodyOutput(frame),0,0);
  ctx.save();
  for(const m of active){
@@ -2850,11 +2981,122 @@ window.addEventListener('message',e=>{
   if(d.type==='rig-waist')setWaist(d);
   if(d.type==='rig-waist-off')setWaist({active:false});
 });
+// Canvas coordinates before the waist CSS transform. Snapshot the yaw once,
+// then evaluate any number of local VRMA rolls against the same bind pose.
+function createTurnRig(yaw=turnAngle(+angle.value,editor.open?1:+turnGain.value)){
+ if(!ready||!Number.isFinite(yaw))throw new Error('Turn rig unavailable');
+ yaw=clamp(yaw,-45,45);
+ const t=Math.abs(yaw)/45,view=yaw<0?'diag2':'diag';
+ const parts=dress(models[view].map(m=>({...adjusted(m,t,yaw)})),view,t,true);
+ frontArms(parts,view,t,yaw);
+ const part=name=>parts.find(m=>m.name===name);
+ const rest={},chain=[];
+ function joint(id,layer,parent,...bones){
+   rest[id]=anchorPoint(parts,t,layer,id);
+   chain.push({id,parent,bones});
+ }
+ // Hips yaw is already in the mesh, hips roll is applied by setWaist.
+ joint('waist','shoulders',null);
+ joint('chest','shoulders','waist','spine','chest','upperChest');
+ joint('neck','neck','chest','neck');
+ joint('head','face','neck','head');
+ for(const [side,prefix] of [['L','left'],['R','right']]){
+   joint('shoulder'+side,'shoulders','chest',prefix+'Shoulder',prefix+'UpperArm');
+   joint('elbow'+side,'arms','shoulder'+side,prefix+'LowerArm');
+   joint('wrist'+side,'arms','elbow'+side,prefix+'Hand');
+ }
+ function skeleton(pose,scale){
+   const joints={},transforms={};
+   for(const {id,parent,bones} of chain){
+     const [x,y]=rest[id],base=transforms[parent];
+     const [u,v]=joints[id]=base?base.move(x,y):[x,y];
+     const angle=(base?.angle??0)+scale*DEG*bones.reduce((a,b)=>a+finiteDegree(pose?.[b]?.rollDeg)%360,0);
+     const c=cos(angle),s=sin(angle);
+     transforms[id]={angle,move:(X,Y)=>angle===0&&x===u&&y===v?[X,Y]:
+       [u+c*(X-x)-s*(Y-y),v+s*(X-x)+c*(Y-y)]};
+   }
+   return {joints,transforms};
+ }
+ // Bind grids, panel strips, mask outlines or individual landmarks. Width is
+ // the vertex count per row, independent of the projected pixel width.
+ const surfaces=[],maskIndices=new Set();
+ function bind(name,vertices,width,weights){
+   if(!Number.isInteger(width)||width<1||vertices.length%width)throw new RangeError('Invalid grid');
+   const points=vertices.map(([x,y,...uv])=>{
+     const w=typeof weights==='function'?weights(x,y):weights;
+     const entries=Object.entries(typeof w==='string'?{[w]:1}:w);
+     const sum=entries.reduce((a,[,v])=>a+v,0);
+     if(![x,y,sum].every(Number.isFinite)||sum<=0||
+        entries.some(([id,v])=>!Object.hasOwn(rest,id)||!Number.isFinite(v)||v<0))
+       throw new RangeError('Invalid bind point');
+     return {x,y,uv,weights:entries.map(([id,v])=>[id,v/sum])};
+   });
+   surfaces.push({name,width,points});
+ }
+ function bindLayer(name,weights){
+   const m=part(name),phase=m.progress??t,im=images[name];
+   const first=surfaces.length;
+   bind(name,m.vertices.map(([x,y,u,v])=>[x+phase*u,y+phase*v,x-im.x,y-im.y]),im.cols+1,weights);
+   for(const key of ['panels','backPanel','depth39','sleevePanel']){
+     for(const panel of m[key]??[]){
+       if(panel.lines.length)bind(name+'.'+key,panel.lines.flat(),panel.lines[0].length,weights);
+     }
+   }
+   // Raster masks use the sleeve geometry itself, including its panels.
+   if(part('arms').maskSources?.includes(m)){
+     for(let i=first;i<surfaces.length;i++)maskIndices.add(i);
+   }
+   for(const [i,layer] of (m.underlay??[]).entries()){
+     const f=layer.phase??t,src=layer.source;
+     bind(name+'.underlay'+i,layer.vertices.map(([x,y,u,v])=>
+       [x+f*u,y+f*v,x-src.x,y-src.y]),src.cols+1,weights);
+   }
+ }
+ function area(a,b,c){
+   return (b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
+ }
+ function valid(before,after,n){
+   function preserved(i,j,k){
+     const a=area(before[i],before[j],before[k]);
+     const b=area(after[i],after[j],after[k]);
+     return Math.abs(a)<1e-8?Math.abs(b)<1e-8:a*b>0;
+   }
+   for(let i=n+1;i<after.length;i++)if(i%n&&
+     (!preserved(i-n-1,i-n,i-1)||!preserved(i,i-1,i-n)))return false;
+   return true;
+ }
+ function evaluate(pose=upperPose){
+   // Reduce the whole pose together on folds, keeping all attachments aligned.
+   for(let scale=1;;scale=scale<=1/256?0:scale/2){
+     const {joints,transforms}=skeleton(pose,scale),meshes=[];
+     for(const {name,width,points} of surfaces){
+       const before=points.map(({x,y,uv})=>[x,y,...uv]);
+       const vertices=points.map(({x,y,uv,weights})=>{
+         let dx=0,dy=0;
+         for(const [id,w] of weights){
+           const [u,v]=transforms[id].move(x,y);
+           dx+=w*(u-x);dy+=w*(v-y);
+         }
+         return [x+dx,y+dy,...uv];
+       });
+       if(scale&&(!vertices.every(([x,y])=>Number.isFinite(x)&&Number.isFinite(y))||
+          !valid(before,vertices,width)))break;
+       meshes.push({name,width,reference:before,vertices});
+     }
+     if(meshes.length===surfaces.length)return {yaw,reference:structuredClone(rest),joints,meshes,scale,
+       masks:meshes.filter((_,i)=>maskIndices.has(i))};
+   }
+ }
+ return {bind,bindLayer,evaluate};
+}
+
 window.RigCore={
+  createTurnRig,
   version:46,
   setBodyMotion:bodySet, seekBodyMotion:bodySeek, advanceBodyMotion:bodyUpdate, getBodyMotion:bodyState,
   setWaist,
   setUpperBodyPose(input){setUpperBodyPose(input);draw();},
+  getFaceYaw:()=>upperTurn(turnAngle(+angle.value,editor.open?1:+turnGain.value)).faceYaw,
   getUpperBodyPose:()=>structuredClone(upperPose),
   resetUpperBodyPose(){resetUpperBodyPose();draw();},
   setMotion,pause,seek,
@@ -3402,7 +3644,7 @@ function fitBare(m,view){
 function dress(parts,view,t,reference=false){
  const rebuild=false;
  const on=coat.checked;
- earDepth.fill(0);
+ if(!reference)earDepth.fill(0);
  const dressed=parts.map(m=>{
    if(t&&m.name==='face')return {...m,earSide:view==='diag'?1:-1,opening:smooth(t)};
    if(t&&['side_hair','front_hair'].includes(m.name)){

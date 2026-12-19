@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>M08 上半身と表情の描画検証</title>
+<pre id="result">RUNNING</pre>
+<iframe width="900" height="650"></iframe>
+<script type="module">
+import {verifyTurn} from './m08.test.mjs';
+const app=document.querySelector('iframe');
+const output=document.querySelector('#result');
+app.onload=async()=>{
+ if(app.contentWindow.location.href==="about:blank")return;
+ try{
+  const w=app.contentWindow;
+  for(let i=0;i<300&&!w.RigCore?.getState().ready;i++)await new Promise(r=>setTimeout(r,50));
+  const ctx=w.document.querySelector('.live2d-motion-test').getContext('2d');
+  const pixels=()=>ctx.getImageData(0,0,864,480).data;
+  output.textContent=verifyTurn(w,pixels);
+ }catch(e){output.textContent='FAIL '+e.stack;}
+};
+app.src="../index.html";
+</script>
