@@ -12,6 +12,6 @@
 - **モーションはVRMAでデバッグ**：自作モーション（手続きキーフレーム）は削除済みです。モーション確認は、各自が正規に入手したVRMAファイルを画面の「VRMAデバッグ」から読み込んで行います。VRMAファイルは第三者の配布素材のため同梱していません。使う前に出典とライセンス（商用可否・クレジット要否・再配布制限）を確認してください。現在rigへ入るのは腰の向きだけです（腕・頭は未統合）。
 - **外部モーションの腰入力**：骨格側の腰の向きを [src/waist-input.mjs](src/waist-input.mjs) で±45°にクランプ・平滑化して `RigCore.setWaist` へ渡すと、回転パラメータとして面変形で描かれます。iframe越しは `{type:'rig-waist', viewAngleDeg, pitchDeg, rollDeg}` を postMessage します。単体確認は `node test/waist-input.test.mjs`。
 
-実装は [src/rig.js](src/rig.js)、画像パーツは [assets/](assets/)、確認用動画は [review/](review/)。制作状況は [PROGRESS.md](PROGRESS.md)、共同作業の予定は [PLAN.md](PLAN.md) を参照してください。
+実装は [src/rig.js](src/rig.js)、画像パーツは [assets/](assets/)、確認用動画は [review/](review/)、制作リファレンス原画は [reference/](reference/)。制作状況は [PROGRESS.md](PROGRESS.md)、共同作業の予定は [PLAN.md](PLAN.md) を参照してください。
 
-制作リファレンス原画・第三者の配布モーションファイル・過去の試作や作業ログは同梱していません。公開は、素材の再利用や再配布の許諾を意味しません。
+第三者の配布モーションファイル・過去の試作や作業ログは同梱していません。公開は、素材の再利用や再配布の許諾を意味しません。
