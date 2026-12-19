@@ -1,0 +1,87 @@
+{
+  "task": "M01",
+  "description": "Neutral-pose regression baseline: 10 conditions, RGBA sha256 of the 864x1152 putImageData frame.",
+  "canvas": {
+    "width": 864,
+    "height": 1152
+  },
+  "fixed": {
+    "expression": "normal (gaze/blink/brow/audio all 0, autoBlink off)",
+    "turnGain": 1,
+    "editor": "closed (.adjust details open=false; mode/regions/labels/bones off)",
+    "sway": "off (.phys unchecked; body-breathing/hair/clothes/lace unchecked)",
+    "idleMotion": "off (front breathing/blink unchecked; no time-dependent pose)",
+    "savedCorrections": "none (empty localStorage)",
+    "motionInput": "neutral (RigCore.setViewAngle, externalWaist inactive)",
+    "leftTempleSwitch": "on (index.html default; not in the condition table, recorded here)",
+    "capture": "synchronous after setViewAngle, before any animation frame"
+  },
+  "rigVersion": 46,
+  "environment": {
+    "node": "v24.22.1",
+    "platform": "linux",
+    "arch": "x64"
+  },
+  "conditions": [
+    {
+      "yaw": -45,
+      "coat": true,
+      "sha256": "c7d0ec1b6a647e389a501d20241aa3c5eb4dc12eba357d46b17263ff92b8b29c",
+      "opaquePixels": 221845
+    },
+    {
+      "yaw": -45,
+      "coat": false,
+      "sha256": "0f69b701965104ce06d024396f300e328bc3c5cb02b2c905a9f606f4ab6fb498",
+      "opaquePixels": 209568
+    },
+    {
+      "yaw": -22.5,
+      "coat": true,
+      "sha256": "5874d62854dcc6a69037c54e2b4c6d6e9a05a603e57d82117f7769cdb0c84fdd",
+      "opaquePixels": 222683
+    },
+    {
+      "yaw": -22.5,
+      "coat": false,
+      "sha256": "78e4bdae44661e4081b3c4a75330828c72e49cbca8762cdf1e2824cfb9e997bc",
+      "opaquePixels": 210717
+    },
+    {
+      "yaw": 0,
+      "coat": true,
+      "sha256": "c93606394513fa8018e37d8bc7e6efb22b2a3e8f87029fad492dbf041cbf8bc1",
+      "opaquePixels": 219248
+    },
+    {
+      "yaw": 0,
+      "coat": false,
+      "sha256": "7143a8107ad3583d68d3e2aa47ab345b6a5b190c2ca3949fc24d3eadf7f0c34a",
+      "opaquePixels": 209675
+    },
+    {
+      "yaw": 22.5,
+      "coat": true,
+      "sha256": "a0749c0b3ab74d948c3ddd841620e180a165583449ee3c27fb11c1e6860145f5",
+      "opaquePixels": 217903
+    },
+    {
+      "yaw": 22.5,
+      "coat": false,
+      "sha256": "562af0fcf5b7274f744b14558f09607b15171350da334bad3ac5f39aa407c3e9",
+      "opaquePixels": 207585
+    },
+    {
+      "yaw": 45,
+      "coat": true,
+      "sha256": "469115407e0e8bb0553ed3876f18594767af8c597e0be4996a6baabd8fa2714f",
+      "opaquePixels": 212689
+    },
+    {
+      "yaw": 45,
+      "coat": false,
+      "sha256": "8cccd633c2afb13ed1f927c8bec98f23027c965c6cec80fdc5e6d2d11c18ff36",
+      "opaquePixels": 203941
+    }
+  ]
+}
